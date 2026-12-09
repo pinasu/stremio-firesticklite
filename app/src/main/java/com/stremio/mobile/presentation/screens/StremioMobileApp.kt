@@ -128,6 +128,8 @@ fun StremioMobileApp(viewModel: MainViewModel) {
     val searchOnTop = searchOpen && !detailsOpen && !addonDetailsOpen && !streamsOpen && !isPlayerOpen
     val anyOverlayOpen = isPlayerOpen || streamsOpen || detailsOpen || addonDetailsOpen || searchOpen
     val boardFocusRequester = remember { FocusRequester() }
+    // Bumped when focus must go to the board content even if the rail had it (SEE ALL from search).
+    var focusContentTrigger by remember { mutableStateOf(0) }
     var boardHasFocus by remember { mutableStateOf(false) }
 
     // Lowest-priority Back handler (registered first, so every screen/overlay handler wins):
@@ -265,6 +267,7 @@ fun StremioMobileApp(viewModel: MainViewModel) {
                     onInstallDownloadedUpdate = viewModel::installDownloadedUpdate,
                     onIgnoreUpdate = viewModel::ignoreUpdate,
                     isTopLayer = !anyOverlayOpen,
+                    focusContentTrigger = focusContentTrigger,
                 )
                 }
             } else {
@@ -290,6 +293,7 @@ fun StremioMobileApp(viewModel: MainViewModel) {
                         // Close the search overlay first, otherwise it keeps covering the catalog.
                         viewModel.clearSearch()
                         viewModel.openDiscoverCatalog(request, title)
+                        focusContentTrigger++
                     },
                     onBack = viewModel::clearSearch,
                     modifier = Modifier
@@ -844,6 +848,7 @@ private fun BoardScreen(
     onInstallDownloadedUpdate: (File) -> Unit,
     onIgnoreUpdate: (String) -> Unit,
     isTopLayer: Boolean = true,
+    focusContentTrigger: Int = 0,
 ) {
     var settingsSubScreen by rememberSaveable { mutableStateOf(SettingsSubScreen.Main) }
 
@@ -921,12 +926,31 @@ private fun BoardScreen(
     var contentHasFocus by remember { mutableStateOf(false) }
     var railHasFocus by remember { mutableStateOf(false) }
     val currentIsTopLayer by androidx.compose.runtime.rememberUpdatedState(isTopLayer)
+    val boardListState = androidx.compose.foundation.lazy.rememberLazyListState()
+    var handledFocusTrigger by remember { mutableStateOf(focusContentTrigger) }
     if (isTv) {
-        LaunchedEffect(state.selectedSection, settingsSubScreen, state.isDiscoverSeeAll) {
-            if (railHasFocus) return@LaunchedEffect
+        LaunchedEffect(
+            state.selectedSection,
+            settingsSubScreen,
+            state.isDiscoverSeeAll,
+            state.discoverCatalogRequest,
+            focusContentTrigger,
+        ) {
+            // Explicit request (SEE ALL from search): the rail may hold focus only because the
+            // board's focusRestorer put it back on the rail "Search" item.
+            val explicit = focusContentTrigger != handledFocusTrigger
+            handledFocusTrigger = focusContentTrigger
+            if (!explicit && railHasFocus) return@LaunchedEffect
             // Let the new content compose and the overlay (e.g. search) close.
             kotlinx.coroutines.delay(100)
-            if (!currentIsTopLayer || railHasFocus) return@LaunchedEffect
+            var waited = 0
+            while (!currentIsTopLayer && waited < 20) {
+                kotlinx.coroutines.delay(50)
+                waited++
+            }
+            if (!currentIsTopLayer || (!explicit && railHasFocus)) return@LaunchedEffect
+            // Scroll to the top so the first content item is composed.
+            runCatching { boardListState.scrollToItem(0) }
             contentFocusRequester.requestFocusRetrying { contentHasFocus || !currentIsTopLayer }
         }
     }
@@ -946,6 +970,7 @@ private fun BoardScreen(
             }
 
             LazyColumn(
+                state = boardListState,
                 modifier = Modifier
                     .fillMaxSize()
                     .then(if (contentBackdrop != null) Modifier.layerBackdrop(contentBackdrop) else Modifier)

@@ -41,6 +41,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -151,7 +152,9 @@ class MainViewModel(
     val isPlayerOpen: StateFlow<Boolean> = playerOpen
 
     private var streamsJob: Job? = null
+    @Volatile
     private var updateDownloadJob: Job? = null
+    private val updateStateLock = Any()
     private var playJob: Job? = null
     private var searchJob: Job? = null
     private var detailsJob: Job? = null
@@ -720,17 +723,21 @@ class MainViewModel(
 
     fun downloadAndInstallUpdate(info: UpdateInfo) {
         updateDownloadJob?.cancel()
-        updateDownloadJob = viewModelScope.launch {
+        val job = viewModelScope.launch {
             val downloadScope = this
             runCatching {
                 val file = updateRepository.download(info) { bytesRead, totalBytes ->
                     // The download loop is blocking: throwing here is how a cancel stops it.
                     downloadScope.ensureActive()
-                    _updateState.value = UpdateState.Downloading(
+                    val downloading = UpdateState.Downloading(
                         bytesRead = bytesRead,
                         totalBytes = totalBytes,
                         progress = totalBytes?.takeIf { it > 0L }?.let { bytesRead.toFloat() / it.toFloat() },
                     )
+                    // Runs on the IO thread: never overwrite the Idle state set by a cancel.
+                    synchronized(updateStateLock) {
+                        if (downloadScope.isActive) _updateState.value = downloading
+                    }
                 }
                 downloadScope.ensureActive()
                 installDownloadedUpdate(file)
@@ -738,6 +745,23 @@ class MainViewModel(
                 if (error is kotlinx.coroutines.CancellationException) return@launch
                 Timber.e(error, "Failed to download update")
                 _updateState.value = UpdateState.Error(error.message ?: "Update download failed.")
+            }
+        }
+        updateDownloadJob = job
+        job.invokeOnCompletion { cause ->
+            if (cause !is kotlinx.coroutines.CancellationException) return@invokeOnCompletion
+            // The download loop has stopped by now: drop the partial file (same location
+            // UpdateRepository writes to) and make sure the dialog is gone.
+            synchronized(updateStateLock) {
+                // A newer download may already be writing the same file: leave it alone then.
+                if (updateDownloadJob != null) return@invokeOnCompletion
+                runCatching {
+                    val updatesDir = File(appContext.getExternalFilesDir(null) ?: appContext.filesDir, "updates")
+                    File(updatesDir, "${info.apkName}.part").delete()
+                }
+                if (_updateState.value is UpdateState.Downloading) {
+                    _updateState.value = UpdateState.Idle
+                }
             }
         }
     }
@@ -766,9 +790,11 @@ class MainViewModel(
 
     /** Stops an in-progress update download (the partial file is replaced on the next try). */
     fun cancelUpdateDownload() {
-        updateDownloadJob?.cancel()
-        updateDownloadJob = null
-        _updateState.value = UpdateState.Idle
+        synchronized(updateStateLock) {
+            updateDownloadJob?.cancel()
+            updateDownloadJob = null
+            _updateState.value = UpdateState.Idle
+        }
     }
 
     fun acknowledgeAnalyticsDisclosure(enableAnalytics: Boolean) {
@@ -1224,7 +1250,12 @@ class MainViewModel(
     }
 
     fun backToEpisodes() {
+        // Leaving the stream list aborts a stream that is still resolving, otherwise the rows
+        // would keep ignoring clicks (isResolving) when the user comes back.
+        playJob?.cancel()
+        playJob = null
         streams.value = streams.value.copy(
+            isResolving = false,
             selectedVideoId = null,
             selectedEpisodeLabel = null,
             releaseDateLabel = null,
