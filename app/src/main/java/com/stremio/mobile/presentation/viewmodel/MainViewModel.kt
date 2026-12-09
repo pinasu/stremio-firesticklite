@@ -54,6 +54,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
+import com.stremio.mobile.presentation.tv.TvDevice
 
 class MainViewModel(
     private val authRepository: AuthRepository,
@@ -345,6 +346,7 @@ class MainViewModel(
         viewModelScope.launch {
             authRepository.getProfileSettingsFlow().collect { settings ->
                 profileSettings.value = settings
+                applyTvProfileDefaultsOnce(settings)
             }
         }
         viewModelScope.launch {
@@ -458,6 +460,7 @@ class MainViewModel(
                     serverSettings.value = newSettings
                     isSeedingEnabled.value = settingsObj.optBoolean("seedingEnabled", true)
                     core.updateStreamingServerSettings(newSettings)
+                    applyTvServerDefaultsOnce(newSettings)
                 }
             }
         }
@@ -583,6 +586,42 @@ class MainViewModel(
                         Timber.e(e, "Error posting settings to server")
                     }
                 }
+            }
+        }
+    }
+
+    /**
+     * TV first run only: streaming-server defaults sized for a Fire TV Stick Lite (1 GB RAM,
+     * ~8 GB storage): 200 connections, cache capped to 2 GB, seeding off. Pushed once (persisted
+     * flag), so a later choice in the settings is respected.
+     */
+    private suspend fun applyTvServerDefaultsOnce(current: com.stremio.core.models.StreamingServer.Settings) {
+        if (!TvDevice.isTv(appContext) || authRepository.isTvServerDefaultsApplied()) return
+        authRepository.setTvServerDefaultsApplied()
+        val freeBytes = withContext(Dispatchers.IO) {
+            runCatching { android.os.StatFs(appContext.cacheDir.absolutePath).availableBytes }.getOrNull()
+        }
+        val cacheSize = current.cacheSize
+        // null = unlimited for the server.
+        val cacheTooBig = cacheSize == null || cacheSize > TV_DEFAULT_CACHE_SIZE_BYTES ||
+            (freeBytes != null && cacheSize > freeBytes * 0.4)
+        isSeedingEnabled.value = false
+        updateStreamingServerSettings(
+            current.copy(
+                btMaxConnections = TV_DEFAULT_BT_MAX_CONNECTIONS,
+                cacheSize = if (cacheTooBig) TV_DEFAULT_CACHE_SIZE_BYTES else cacheSize,
+            )
+        )
+    }
+
+    /** TV first run only: frame rate matching off by default (pushed once, then user's choice). */
+    private fun applyTvProfileDefaultsOnce(settings: com.stremio.core.types.profile.Profile.Settings) {
+        if (!TvDevice.isTv(appContext) || authRepository.isTvProfileDefaultsApplied()) return
+        authRepository.setTvProfileDefaultsApplied()
+        val disabled = com.stremio.core.types.profile.Profile.FrameRateMatchingStrategy.DISABLED
+        if (settings.frameRateMatchingStrategy != disabled) {
+            viewModelScope.launch {
+                authRepository.updateSettings(settings.copy(frameRateMatchingStrategy = disabled))
             }
         }
     }
@@ -2168,3 +2207,7 @@ class MainViewModel(
         return digest.joinToString("") { "%02x".format(it) }
     }
 }
+
+/** TV first-run streaming-server defaults (see applyTvServerDefaultsOnce). */
+private const val TV_DEFAULT_BT_MAX_CONNECTIONS = 200L
+private const val TV_DEFAULT_CACHE_SIZE_BYTES = 2.0 * 1024 * 1024 * 1024
