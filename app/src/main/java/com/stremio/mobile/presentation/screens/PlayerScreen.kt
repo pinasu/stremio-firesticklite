@@ -47,6 +47,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.lifecycle.compose.currentStateAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -564,10 +565,16 @@ fun PlayerScreen(
         }
     }
 
-    // Live Torrent Stats Polling
+    // Live Torrent Stats Polling: only while the stats panel is open and the app is in the
+    // foreground. Paused (not playing, not buffering): one snapshot, then no polling.
+    val appInForeground = lifecycleOwner.lifecycle.currentStateAsState().value
+        .isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+    val statsLive = isPlaying || isBuffering
     LaunchedEffect(infoHash, showStatsPanel) {
         torrentStats = null
-        if (infoHash == null || !showStatsPanel) {
+    }
+    LaunchedEffect(infoHash, showStatsPanel, appInForeground, statsLive) {
+        if (infoHash == null || !showStatsPanel || !appInForeground) {
             return@LaunchedEffect
         }
         while (true) {
@@ -579,12 +586,15 @@ fun PlayerScreen(
             } else {
                 torrentStats = null
             }
+            if (!statsLive) break
             delay(2000)
         }
     }
 
     val showFatalPlaybackError = playbackError != null && !isPlaying && !isBuffering
-    val realPlayerGlassEnabled = globalUiStyle == "modern" && glassEffectsMode != "static"
+    // No backdrop layer below API 31 (no RenderEffect blur; it would only cost memory).
+    val realPlayerGlassEnabled = globalUiStyle == "modern" && glassEffectsMode != "static" &&
+        android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
     val controlsBackdrop = if (realPlayerGlassEnabled) {
         rememberLayerBackdrop {
             drawContent()

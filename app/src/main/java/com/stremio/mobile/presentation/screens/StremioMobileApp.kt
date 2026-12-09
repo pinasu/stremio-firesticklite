@@ -75,6 +75,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
@@ -199,6 +200,10 @@ fun StremioMobileApp(viewModel: MainViewModel) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
+                        // Under the (opaque) player the board stays composed, so scroll positions
+                        // and the focus restore survive, but it is not drawn: no overdraw on the
+                        // Fire TV Stick Lite GPU while a video plays.
+                        .graphicsLayer { alpha = if (isPlayerOpen) 0f else 1f }
                         .then(
                             if (isTv) {
                                 Modifier
@@ -268,6 +273,7 @@ fun StremioMobileApp(viewModel: MainViewModel) {
                     onIgnoreUpdate = viewModel::ignoreUpdate,
                     isTopLayer = !anyOverlayOpen,
                     focusContentTrigger = focusContentTrigger,
+                    isPlayerOpen = isPlayerOpen,
                 )
                 }
             } else {
@@ -849,6 +855,7 @@ private fun BoardScreen(
     onIgnoreUpdate: (String) -> Unit,
     isTopLayer: Boolean = true,
     focusContentTrigger: Int = 0,
+    isPlayerOpen: Boolean = false,
 ) {
     var settingsSubScreen by rememberSaveable { mutableStateOf(SettingsSubScreen.Main) }
 
@@ -894,7 +901,11 @@ private fun BoardScreen(
         )
     }
 
-    val realGlassEnabled = state.globalUiStyle == "modern" && state.glassEffectsMode != "static"
+    // Backdrop layers record the whole screen into extra GPU layers every frame. Blur needs
+    // RenderEffect (API 31+): on older devices such as the Fire TV Stick Lite (API 28) they only
+    // cost memory, so they are not created and the glass surfaces use their static fallback.
+    val realGlassEnabled = state.globalUiStyle == "modern" && state.glassEffectsMode != "static" &&
+        android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
     val appBackdrop = if (realGlassEnabled) {
         rememberLayerBackdrop {
             drawContent()
@@ -1009,6 +1020,8 @@ private fun BoardScreen(
                             FeaturedHeroPager(
                                 items = featuredItems,
                                 onClick = { item -> onOpenDetails(item) },
+                                // No carousel animation behind the player.
+                                autoAdvance = !isPlayerOpen,
                             )
                         }
                     }
