@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,10 +36,16 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -60,6 +67,8 @@ import com.stremio.mobile.presentation.components.ThemedCard
 import com.stremio.mobile.presentation.components.ThemedChip
 import com.stremio.mobile.presentation.components.ThemedIconButton
 import com.stremio.mobile.presentation.state.StreamsUiState
+import com.stremio.mobile.presentation.tv.LocalIsTvDevice
+import com.stremio.mobile.presentation.tv.requestFocusRetrying
 
 @Composable
 fun StreamsSheet(
@@ -72,7 +81,12 @@ fun StreamsSheet(
     onSelectProvider: (String?) -> Unit,
     onSelectSortCriterion: (StreamSortCriterion) -> Unit,
     modifier: Modifier = Modifier,
+    /** TV: true while the sheet is the top-most layer (false while the player covers it). */
+    tvActive: Boolean = true,
 ) {
+    val isTv = LocalIsTvDevice.current
+    // TV: the stream that was last played, so focus goes back to it on return from the player.
+    var lastSelectedStreamKey by remember { mutableStateOf<String?>(null) }
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -209,6 +223,17 @@ fun StreamsSheet(
                         listState.scrollToItem(0)
                     }
                 }
+                // TV: initial focus on the current (or last watched) episode, else the first.
+                val focusIndex = targetIndex.coerceAtLeast(0)
+                val episodeFocus = remember { FocusRequester() }
+                var episodeFocused by remember { mutableStateOf(false) }
+                if (isTv) {
+                    LaunchedEffect(tvActive, state.selectedSeason, filteredEpisodes.isNotEmpty()) {
+                        if (!tvActive || filteredEpisodes.isEmpty()) return@LaunchedEffect
+                        listState.scrollToItem(focusIndex.coerceAtMost(filteredEpisodes.lastIndex))
+                        episodeFocus.requestFocusRetrying { episodeFocused }
+                    }
+                }
                 LazyColumn(
                     state = listState,
                     contentPadding = PaddingValues(bottom = 24.dp),
@@ -217,10 +242,17 @@ fun StreamsSheet(
                         .fillMaxWidth()
                         .weight(1f)
                 ) {
-                    items(filteredEpisodes, key = { it.videoId }) { episode ->
+                    itemsIndexed(filteredEpisodes, key = { _, episode -> episode.videoId }) { index, episode ->
                         EpisodeRow(
                             episode = episode,
-                            onClick = { onSelectEpisode(episode) }
+                            onClick = { onSelectEpisode(episode) },
+                            modifier = if (isTv && index == focusIndex) {
+                                Modifier
+                                    .focusRequester(episodeFocus)
+                                    .onFocusChanged { episodeFocused = it.hasFocus }
+                            } else {
+                                Modifier
+                            },
                         )
                     }
                 }
@@ -283,18 +315,47 @@ fun StreamsSheet(
                         }
                     }
 
+                    // TV: initial focus on the first stream, or on the one just played when
+                    // coming back from the player.
+                    val streamsListState = rememberLazyListState()
+                    val streamFocus = remember { FocusRequester() }
+                    var streamFocused by remember { mutableStateOf(false) }
+                    val streamFocusIndex = visibleStreams
+                        .indexOfFirst { it.key == lastSelectedStreamKey }
+                        .coerceAtLeast(0)
+                    if (isTv) {
+                        LaunchedEffect(tvActive, state.selectedVideoId, visibleStreams.isNotEmpty()) {
+                            if (!tvActive || visibleStreams.isEmpty()) return@LaunchedEffect
+                            streamsListState.scrollToItem(streamFocusIndex.coerceAtMost(visibleStreams.lastIndex))
+                            streamFocus.requestFocusRetrying { streamFocused }
+                        }
+                    }
                     LazyColumn(
+                        state = streamsListState,
                         contentPadding = PaddingValues(bottom = 24.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
                     ) {
-                        items(visibleStreams, key = { it.key }) { option ->
+                        itemsIndexed(visibleStreams, key = { _, option -> option.key }) { index, option ->
                             StreamRow(
                                 option = option,
-                                enabled = !state.isResolving,
-                                onSelect = { onSelect(option) }
+                                // Rows stay enabled (and focusable) while a stream resolves, so
+                                // the D-pad focus is not lost; extra clicks are ignored instead.
+                                onSelect = {
+                                    if (!state.isResolving) {
+                                        lastSelectedStreamKey = option.key
+                                        onSelect(option)
+                                    }
+                                },
+                                modifier = if (isTv && index == streamFocusIndex) {
+                                    Modifier
+                                        .focusRequester(streamFocus)
+                                        .onFocusChanged { streamFocused = it.hasFocus }
+                                } else {
+                                    Modifier
+                                },
                             )
                         }
                     }
@@ -308,9 +369,10 @@ fun StreamsSheet(
 private fun EpisodeRow(
     episode: EpisodeOption,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     ThemedCard(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         cornerRadius = 14.dp,
     ) {
         Row(
@@ -399,17 +461,17 @@ private fun EpisodeRow(
 @Composable
 private fun StreamRow(
     option: StreamOption,
-    enabled: Boolean,
     onSelect: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     ThemedCard(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         cornerRadius = 16.dp,
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(enabled = enabled, onClick = onSelect)
+                .clickable(onClick = onSelect)
                 .padding(14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {

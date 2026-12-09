@@ -1,5 +1,6 @@
 package com.stremio.mobile.presentation.components
 
+import com.stremio.mobile.presentation.tv.notFocusable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -24,6 +25,7 @@ import com.stremio.mobile.core.theme.ScreenGutter
 @Composable
 fun BoardHeader(
     onOpenSearch: () -> Unit,
+    searchFocusable: Boolean = true,
 ) {
     Row(
         modifier = Modifier
@@ -47,6 +49,7 @@ fun BoardHeader(
         Box(
             modifier = Modifier
                 .size(44.dp)
+                .then(if (searchFocusable) Modifier else Modifier.notFocusable())
                 .clickable(onClick = onOpenSearch),
             contentAlignment = Alignment.Center,
         ) {

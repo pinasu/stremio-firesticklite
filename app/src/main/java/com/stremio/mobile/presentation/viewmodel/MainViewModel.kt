@@ -40,6 +40,7 @@ import java.util.TimeZone
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -150,6 +151,7 @@ class MainViewModel(
     val isPlayerOpen: StateFlow<Boolean> = playerOpen
 
     private var streamsJob: Job? = null
+    private var updateDownloadJob: Job? = null
     private var playJob: Job? = null
     private var searchJob: Job? = null
     private var detailsJob: Job? = null
@@ -717,17 +719,23 @@ class MainViewModel(
     }
 
     fun downloadAndInstallUpdate(info: UpdateInfo) {
-        viewModelScope.launch {
+        updateDownloadJob?.cancel()
+        updateDownloadJob = viewModelScope.launch {
+            val downloadScope = this
             runCatching {
                 val file = updateRepository.download(info) { bytesRead, totalBytes ->
+                    // The download loop is blocking: throwing here is how a cancel stops it.
+                    downloadScope.ensureActive()
                     _updateState.value = UpdateState.Downloading(
                         bytesRead = bytesRead,
                         totalBytes = totalBytes,
                         progress = totalBytes?.takeIf { it > 0L }?.let { bytesRead.toFloat() / it.toFloat() },
                     )
                 }
+                downloadScope.ensureActive()
                 installDownloadedUpdate(file)
             }.onFailure { error ->
+                if (error is kotlinx.coroutines.CancellationException) return@launch
                 Timber.e(error, "Failed to download update")
                 _updateState.value = UpdateState.Error(error.message ?: "Update download failed.")
             }
@@ -753,6 +761,13 @@ class MainViewModel(
     }
 
     fun dismissUpdateDialog() {
+        _updateState.value = UpdateState.Idle
+    }
+
+    /** Stops an in-progress update download (the partial file is replaced on the next try). */
+    fun cancelUpdateDownload() {
+        updateDownloadJob?.cancel()
+        updateDownloadJob = null
         _updateState.value = UpdateState.Idle
     }
 
@@ -845,6 +860,8 @@ class MainViewModel(
     fun authenticateTrakt(context: Context) {
         authRepository.authenticateTrakt(context)
     }
+
+    fun traktAuthUrl(): String? = authRepository.traktAuthUrl()
 
     fun logoutTrakt() {
         viewModelScope.launch {
