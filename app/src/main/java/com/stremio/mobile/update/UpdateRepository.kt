@@ -47,8 +47,14 @@ class UpdateRepository(private val context: Context) {
     @Volatile
     private var inProgressApkName: String? = null
 
+    // Internal storage only: the APK is verified and then handed to the installer, and on API 28
+    // the external app directory can be rewritten by other apps in between.
     private val updatesDir: File
-        get() = File(context.getExternalFilesDir(null) ?: context.filesDir, UPDATES_DIR)
+        get() = File(context.filesDir, UPDATES_DIR)
+
+    // Where earlier versions stored downloads; only cleaned up.
+    private val legacyUpdatesDir: File?
+        get() = context.getExternalFilesDir(null)?.let { File(it, UPDATES_DIR) }
 
     /**
      * Deletes leftover update APKs (and partial downloads) from previous runs: on a device with
@@ -56,6 +62,11 @@ class UpdateRepository(private val context: Context) {
      */
     suspend fun deleteStaleDownloads() = withContext(Dispatchers.IO) {
         val keep = inProgressApkName
+        legacyUpdatesDir?.listFiles()?.forEach { file ->
+            if (file.isFile && !file.delete()) {
+                Timber.w("Could not delete legacy update file %s", file.name)
+            }
+        }
         updatesDir.listFiles()?.forEach { file ->
             val isUpdateFile = file.name.endsWith(".apk", ignoreCase = true) ||
                 file.name.endsWith(".part", ignoreCase = true)
@@ -131,6 +142,8 @@ class UpdateRepository(private val context: Context) {
         onProgress: (bytesRead: Long, totalBytes: Long?) -> Unit,
     ): File = withContext(Dispatchers.IO) {
         require(!info.apkName.contains('/') && !info.apkName.contains("..")) { "Invalid APK name." }
+        require(info.apkUrl.startsWith("https://")) { "Update APK URL must use HTTPS." }
+        require(info.sha256Url.startsWith("https://")) { "Update checksum URL must use HTTPS." }
         inProgressApkName = info.apkName
         try {
             downloadVerified(info, onProgress)
@@ -146,6 +159,9 @@ class UpdateRepository(private val context: Context) {
         val dir = updatesDir.apply { mkdirs() }
         val destination = File(dir, info.apkName)
         val partial = File(dir, "${info.apkName}.part")
+        if (destination.canonicalFile.parentFile != dir.canonicalFile) {
+            throw IllegalStateException("Invalid APK name.")
+        }
         if (partial.exists()) {
             partial.delete()
         }
