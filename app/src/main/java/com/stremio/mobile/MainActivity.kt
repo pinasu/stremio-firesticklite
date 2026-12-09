@@ -1,9 +1,7 @@
 package com.stremio.mobile
 
 import android.Manifest
-import android.content.Context
 import android.content.Intent
-import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -11,6 +9,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.ViewModel
@@ -47,20 +47,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /**
-     * On TV (Fire TV Stick / Android TV) text is scaled up a little for 10-foot viewing. Applied
-     * as a configuration override so it also reaches dialogs and popups.
-     */
-    override fun attachBaseContext(newBase: Context) {
-        super.attachBaseContext(newBase)
-        if (TvDevice.isTv(newBase)) {
-            val override = Configuration().apply {
-                fontScale = newBase.resources.configuration.fontScale * TvDevice.TV_FONT_SCALE
-            }
-            applyOverrideConfiguration(override)
-        }
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         val splashScreen = installSplashScreen()
         splashScreen.setKeepOnScreenCondition {
@@ -73,7 +59,18 @@ class MainActivity : ComponentActivity() {
 
         val isTv = TvDevice.isTv(this)
         setContent {
-            CompositionLocalProvider(LocalIsTvDevice provides isTv) {
+            // On TV text is scaled up a little for 10-foot viewing. LocalDensity is inherited by
+            // dialogs and popups too.
+            val baseDensity = LocalDensity.current
+            val density = if (isTv) {
+                Density(baseDensity.density, baseDensity.fontScale * TvDevice.TV_FONT_SCALE)
+            } else {
+                baseDensity
+            }
+            CompositionLocalProvider(
+                LocalIsTvDevice provides isTv,
+                LocalDensity provides density,
+            ) {
                 StremioMobileApp(viewModel = viewModel)
             }
         }

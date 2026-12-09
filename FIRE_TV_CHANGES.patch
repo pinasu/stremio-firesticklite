@@ -1,12 +1,12 @@
 diff --git a/.github/workflows/firetv-apk.yml b/.github/workflows/firetv-apk.yml
 new file mode 100644
-index 0000000..4d72e70
+index 0000000..8ee4249
 --- /dev/null
 +++ b/.github/workflows/firetv-apk.yml
-@@ -0,0 +1,273 @@
+@@ -0,0 +1,300 @@
 +name: Fire TV APK
 +
-+# Builds a ready-to-sideload APK for Amazon Fire TV (Fire TV Stick Lite = armeabi-v7a) with the
++# Builds ONE ready-to-sideload APK for Amazon Fire TV Stick Lite (armeabi-v7a, 32 bit) with the
 +# native Rust streaming server included. Run it from the "Actions" tab ("Run workflow").
 +#
 +# Signing: if the ANDROID_RELEASE_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS /
@@ -46,13 +46,6 @@ index 0000000..4d72e70
 +            vcpkg-arch: arm
 +            android-abi: armeabi-v7a
 +            make-host: armv7a-linux-androideabi
-+          # 64-bit Android TV boxes (e.g. Chromecast with Google TV, Fire TV Stick 4K Max).
-+          - abi: arm64-v8a
-+            rust-target: aarch64-linux-android
-+            vcpkg-triplet: arm64-android
-+            vcpkg-arch: arm64
-+            android-abi: arm64-v8a
-+            make-host: aarch64-linux-android
 +
 +    env:
 +      VCPKG_BINARY_SOURCES: "clear;x-gha,readwrite"
@@ -160,6 +153,9 @@ index 0000000..4d72e70
 +    runs-on: ubuntu-latest
 +    needs: build-stream-server
 +
++    env:
++      TARGET_ABI: armeabi-v7a
++
 +    steps:
 +      - name: Checkout
 +        uses: actions/checkout@v4
@@ -173,12 +169,26 @@ index 0000000..4d72e70
 +          path: app/src/main/jniLibs/
 +          merge-multiple: true
 +
-+      - name: Verify JNI libs
++      # The app closes at startup if one of these is missing from the repository (it happens
++      # when a .gitignore rule excludes the jniLibs folders), so fail early with a clear message.
++      - name: Verify native libraries in the repository
++        shell: bash
 +        run: |
-+          for abi in armeabi-v7a arm64-v8a; do
-+            test -f "app/src/main/jniLibs/${abi}/libstream_server.so"
-+            ls -la "app/src/main/jniLibs/${abi}/"
++          missing=0
++          for lib in \
++            "app/src/main/jniLibs/${TARGET_ABI}/libstream_server.so" \
++            "app/src/main/jniLibs/${TARGET_ABI}/libc++_shared.so" \
++            "streamio-core-kotlin/stremio-core-kotlin/src/androidMain/jniLibs/${TARGET_ABI}/libstremio_core_kotlin.so" \
++            "third_party/mpv-android-lib/app/src/main/jniLibs/${TARGET_ABI}/libmpv.so" \
++            "third_party/mpv-android-lib/app/src/main/jniLibs/${TARGET_ABI}/libplayer.so"; do
++            if [[ -f "${lib}" ]]; then
++              echo "ok       ${lib}"
++            else
++              echo "::error::Missing native library: ${lib}"
++              missing=1
++            fi
 +          done
++          exit "${missing}"
 +
 +      - name: Set up JDK
 +        uses: actions/setup-java@v4
@@ -244,19 +254,36 @@ index 0000000..4d72e70
 +          -PVERSION_CODE=${VERSION_CODE}
 +          -PVERSION_NAME=${VERSION_NAME}
 +          -PUPDATE_REPOSITORY=${{ github.repository }}
++          -PTARGET_ABIS=${TARGET_ABI}
 +
-+      - name: Collect APKs
++      - name: Collect and verify the APK
 +        shell: bash
 +        run: |
-+          rm -rf dist
-+          python .github/scripts/collect-apks.py \
-+            --metadata app/build/outputs/apk/release/output-metadata.json \
-+            --apk-dir app/build/outputs/apk/release \
-+            --output-dir dist \
-+            --version-name "${VERSION_NAME}" \
-+            --build-type release
++          rm -rf dist && mkdir dist
++          shopt -s nullglob
++          apks=(app/build/outputs/apk/release/*.apk)
++          if [[ "${#apks[@]}" -ne 1 ]]; then
++            echo "::error::Expected exactly one APK, found ${#apks[@]}: ${apks[*]}"
++            exit 1
++          fi
++          apk_name="StremioMobile-v${VERSION_NAME}-${TARGET_ABI}-release.apk"
++          cp "${apks[0]}" "dist/${apk_name}"
++
++          # Make sure every native library the app needs at startup is inside the APK.
++          contents="$(unzip -Z1 "dist/${apk_name}")"
++          missing=0
++          for lib in libstremio_core_kotlin.so libstream_server.so libc++_shared.so libmpv.so libplayer.so; do
++            if grep -qx "lib/${TARGET_ABI}/${lib}" <<< "${contents}"; then
++              echo "ok       lib/${TARGET_ABI}/${lib}"
++            else
++              echo "::error::The APK does not contain lib/${TARGET_ABI}/${lib}"
++              missing=1
++            fi
++          done
++          [[ "${missing}" -eq 0 ]]
++
++          (cd dist && sha256sum "${apk_name}" > "StremioMobile-v${VERSION_NAME}-SHA256SUMS.txt")
 +          ls -la dist
-+          test -f "dist/StremioMobile-v${VERSION_NAME}-armeabi-v7a-release.apk"
 +
 +      - name: Upload workflow artifacts
 +        uses: actions/upload-artifact@v4
@@ -274,15 +301,41 @@ index 0000000..4d72e70
 +          if ! gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
 +            gh release create "${RELEASE_TAG}" \
 +              --title "Stremio Fire TV ${VERSION_NAME}" \
-+              --notes "Fire TV / Android TV build ${VERSION_NAME}. Fire TV Stick Lite: use the armeabi-v7a APK."
++              --notes "Fire TV / Android TV build ${VERSION_NAME}. APK for Fire TV Stick Lite (armeabi-v7a)."
 +          fi
 +          gh release upload "${RELEASE_TAG}" dist/* --clobber
+diff --git a/.gitignore b/.gitignore
+index b235a3b..ecd65f1 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -21,15 +21,12 @@ out/
+ # Log files
+ *.log
+ 
+-# Generated JNI libraries (built dynamically by cargo/gradle tasks)
+-**/jniLibs/
+-
+-# The app intentionally excludes libc++ from vendored MPV and packages one
+-# shared C++ runtime per ABI from the main app module.
+-!app/src/main/jniLibs/
+-!app/src/main/jniLibs/*/
+-app/src/main/jniLibs/*/*
+-!app/src/main/jniLibs/*/libc++_shared.so
++# Prebuilt native libraries that the app cannot start without MUST be committed:
++#   streamio-core-kotlin/.../jniLibs/*/libstremio_core_kotlin.so   (Stremio core)
++#   third_party/mpv-android-lib/app/src/main/jniLibs/*/*.so        (MPV player)
++#   app/src/main/jniLibs/*/libc++_shared.so                        (C++ runtime)
++# Only the stream server built by cargo/CI is generated and stays ignored.
++app/src/main/jniLibs/*/libstream_server.so
+ 
+ # OS files
+ .DS_Store
 diff --git a/FIRE_TV.md b/FIRE_TV.md
 new file mode 100644
-index 0000000..de135eb
+index 0000000..fc14546
 --- /dev/null
 +++ b/FIRE_TV.md
-@@ -0,0 +1,143 @@
+@@ -0,0 +1,156 @@
 +# Stremio per Amazon Fire TV Stick Lite (e Android TV)
 +
 +Questa versione del progetto aggiunge il supporto completo a TV e telecomando (D-pad) senza
@@ -298,14 +351,15 @@ index 0000000..de135eb
 +| `app/src/main/res/drawable/tv_banner.xml` | Nuovo banner 160×90 dp (320×180 px) per il launcher TV. |
 +| `presentation/tv/TvSupport.kt` (nuovo) | Rilevamento TV (`TvDevice`), `LocalIsTvDevice`, `TvFocusIndication` (evidenziazione del focus per tutti i `clickable`), modificatori `tvFocusRing`, `tvFocusScale`, `tvFocusTrap`, `notFocusable`. |
 +| `presentation/tv/TvNavigationRail.kt` (nuovo) | Barra di navigazione laterale (Cerca, Home, Discover, Library, Settings) usata su TV al posto della bottom bar. |
-+| `MainActivity.kt` | Su TV: testo scalato del 15% per la visione a distanza (anche in dialog e popup) e flag TV fornito a Compose. |
++| `MainActivity.kt` | Su TV: testo scalato del 15% per la visione a distanza (tramite `LocalDensity`, vale anche per dialog e popup) e flag TV fornito a Compose. |
 +| `StremioMobileApp.kt` | Indicazione di focus TV globale; tasto Indietro: dalle sezioni secondarie torna a Home, su Home serve una doppia pressione per uscire; focus intrappolato nella sovrapposizione in primo piano (ricerca, dettaglio, addon, stream); ripristino del focus sull'elemento di partenza alla chiusura; rail laterale; griglie a 6 colonne; dettaglio/addon limitati a 820 dp di larghezza. |
 +| `PlayerScreen.kt` | Telecomando nel player: a controlli nascosti ←/→ = −/+ 10 s (durata configurabile nelle impostazioni), OK = play/pausa, ↑/↓/Menu = mostra i controlli; tasti media (Play/Pausa, Avanti veloce, Indietro veloce) sempre attivi; Indietro chiude prima i controlli e poi il player; auto-hide a 5 s su TV; il focus non esce mai dal player. |
 +| `player/PlayerControls.kt` | Anello di focus su tutti i pulsanti, gli slider e le voci di menu; focus iniziale sul pulsante play/pausa (o su Indietro durante il buffering). |
 +| `ThemedComponents.kt` | Anello di focus su Button/IconButton/TextButton/Switch/Slider; su TV vengono usati Switch e Slider Material (pilotabili con il D-pad) al posto delle varianti "Liquid Glass" solo touch. Le impostazioni restano identiche. |
 +| `PosterComponents.kt`, `FeaturedHero.kt` | Poster ingranditi dell'8% quando hanno il focus; il carosello in evidenza non scorre da solo mentre ha il focus. |
 +| `DetailSheet.kt`, `SettingsPanel.kt`, `AuthFlow.kt` | Anello di focus sugli elementi che non usano l'indicazione standard. |
-+| `UpdateRepository.kt`, `app/build.gradle.kts` | Repository degli aggiornamenti in-app configurabile (`-PUPDATE_REPOSITORY=utente/repo`), così una build Fire TV non propone di installare la versione upstream per telefoni. |
++| `UpdateRepository.kt`, `app/build.gradle.kts` | Repository degli aggiornamenti in-app configurabile (`-PUPDATE_REPOSITORY=utente/repo`), così una build Fire TV non propone di installare la versione upstream per telefoni. `-PTARGET_ABIS=armeabi-v7a` limita la build a una sola architettura. |
++| `.gitignore` | Le librerie native precompilate (core Stremio, MPV) non sono più escluse dal repository. |
 +| `.github/workflows/firetv-apk.yml` (nuovo) | Workflow GitHub Actions che compila l'APK per Fire TV con lo streaming server nativo incluso. |
 +
 +### Comandi del telecomando
@@ -327,7 +381,15 @@ index 0000000..de135eb
 +
 +## Come ottenere l'APK
 +
-+Il Fire TV Stick Lite usa Fire OS 7 (Android 9) a 32 bit: serve l'APK **armeabi-v7a**.
++Il Fire TV Stick Lite usa Fire OS 7 (Android 9) a 32 bit: serve l'APK **armeabi-v7a**, ed è
++l'unico che il workflow Fire TV produce.
++
++> **Importante: le librerie native devono essere nel repository.** L'app non parte (si apre e si
++> chiude subito) se nell'APK mancano `libstremio_core_kotlin.so` e le librerie MPV. Si trovano in
++> `streamio-core-kotlin/stremio-core-kotlin/src/androidMain/jniLibs/` e in
++> `third_party/mpv-android-lib/app/src/main/jniLibs/`. Il `.gitignore` originale escludeva tutte
++> le cartelle `jniLibs`: quello incluso qui è corretto, e il workflow ora si ferma con un errore
++> chiaro se una libreria manca dal repository o dall'APK finale.
 +
 +### Opzione A (consigliata): GitHub Actions, nessun SDK da installare
 +
@@ -362,8 +424,11 @@ index 0000000..de135eb
 +   (contenuto di `firetv.jks.b64`), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` (`firetv`),
 +   `ANDROID_KEY_PASSWORD`. Senza secret il workflow firma con una chiave temporanea.
 +3. Scheda **Actions** → **Fire TV APK** → **Run workflow**. Dopo 20–40 minuti (la prima volta;
-+   poi la cache accelera) trovi gli APK negli artifact dell'esecuzione e in **Releases**.
-+4. Scarica `StremioMobile-vX.Y.Z-armeabi-v7a-release.apk`.
++   poi la cache accelera) trovi l'APK negli artifact dell'esecuzione e in **Releases**.
++4. Scarica `StremioMobile-vX.Y.Z-armeabi-v7a-release.apk` (è l'unico APK generato).
++
++Per aggiornare un repository già creato: copia il contenuto del nuovo zip sopra la cartella del
++repository (sovrascrivendo i file), poi `git add -A`, `git commit` e `git push`.
 +
 +### Opzione B: build locale con Android Studio
 +
@@ -385,7 +450,8 @@ index 0000000..de135eb
 +./gradlew :mpv-android-lib:assembleRelease :app:assembleRelease
 +```
 +
-+L'APK è in `app/build/outputs/apk/release/` (file con `armeabi-v7a` nel nome).
++L'APK è in `app/build/outputs/apk/release/` (file con `armeabi-v7a` nel nome). Per generare solo
++quello aggiungi `-PTARGET_ABIS=armeabi-v7a` al comando.
 +
 +In alternativa, per una prova veloce: `./gradlew :app:assembleDebug` (firma di debug automatica,
 +ma include LeakCanary ed è più pesante sul Fire Stick Lite).
@@ -440,10 +506,31 @@ index 73efddf..f918165 100644
  ## Useful Commands
  
 diff --git a/app/build.gradle.kts b/app/build.gradle.kts
-index 4bf975b..ba19f37 100644
+index 4bf975b..d1b7c73 100644
 --- a/app/build.gradle.kts
 +++ b/app/build.gradle.kts
-@@ -36,6 +36,9 @@ if (localPropertiesFile.exists()) {
+@@ -12,7 +12,19 @@ fun stringPropertyOrEnv(name: String): String? =
+     (findProperty(name) as? String)?.takeIf { it.isNotBlank() }
+         ?: System.getenv(name)?.takeIf { it.isNotBlank() }
+ 
+-val supportedAbis = listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
++val allAbis = listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
++// -PTARGET_ABIS=armeabi-v7a (comma separated) builds only those ABIs and skips the universal
++// APK. The Fire TV workflow uses it to produce the single APK needed by the Fire TV Stick Lite.
++val targetAbis = stringPropertyOrEnv("TARGET_ABIS")
++    ?.split(",")
++    ?.map { it.trim() }
++    ?.filter { it.isNotEmpty() }
++    ?.also { requested ->
++        val unknown = requested - allAbis.toSet()
++        if (unknown.isNotEmpty()) throw GradleException("Unknown TARGET_ABIS: $unknown (valid: $allAbis)")
++    }
++    ?.takeIf { it.isNotEmpty() }
++val supportedAbis = targetAbis ?: allAbis
+ 
+ val releaseSigningValues = listOf(
+     stringPropertyOrEnv("ANDROID_KEYSTORE_FILE"),
+@@ -36,6 +48,9 @@ if (localPropertiesFile.exists()) {
  }
  val posthogApiKey = (localProperties.getProperty("posthog.apiKey") ?: System.getenv("POSTHOG_API_KEY") ?: "").trim()
  val posthogHost = (localProperties.getProperty("posthog.host") ?: System.getenv("POSTHOG_HOST") ?: "https://us.i.posthog.com").trim()
@@ -453,7 +540,7 @@ index 4bf975b..ba19f37 100644
  
  android {
      namespace = "com.stremio.mobile"
-@@ -60,6 +63,7 @@ android {
+@@ -60,6 +75,7 @@ android {
          }
          buildConfigField("String", "POSTHOG_API_KEY", "\"$posthogApiKey\"")
          buildConfigField("String", "POSTHOG_HOST", "\"$posthogHost\"")
@@ -461,6 +548,15 @@ index 4bf975b..ba19f37 100644
      }
  
      splits {
+@@ -67,7 +83,7 @@ android {
+             isEnable = true
+             reset()
+             include(*supportedAbis.toTypedArray())
+-            isUniversalApk = true
++            isUniversalApk = targetAbis == null
+         }
+     }
+ 
 diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
 index 243a3a0..9803872 100644
 --- a/app/src/main/AndroidManifest.xml
@@ -508,23 +604,16 @@ index 243a3a0..9803872 100644
  
              <intent-filter>
 diff --git a/app/src/main/java/com/stremio/mobile/MainActivity.kt b/app/src/main/java/com/stremio/mobile/MainActivity.kt
-index c980c67..120d0fe 100644
+index c980c67..2dffd20 100644
 --- a/app/src/main/java/com/stremio/mobile/MainActivity.kt
 +++ b/app/src/main/java/com/stremio/mobile/MainActivity.kt
-@@ -1,19 +1,24 @@
- package com.stremio.mobile
- 
- import android.Manifest
-+import android.content.Context
- import android.content.Intent
-+import android.content.res.Configuration
- import android.os.Build
- import android.os.Bundle
- import androidx.activity.ComponentActivity
+@@ -8,12 +8,17 @@ import androidx.activity.ComponentActivity
  import androidx.activity.compose.setContent
  import androidx.activity.result.contract.ActivityResultContracts
  import androidx.activity.viewModels
 +import androidx.compose.runtime.CompositionLocalProvider
++import androidx.compose.ui.platform.LocalDensity
++import androidx.compose.ui.unit.Density
  import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
  import androidx.core.view.WindowCompat
  import androidx.lifecycle.ViewModel
@@ -536,35 +625,25 @@ index c980c67..120d0fe 100644
  import com.stremio.mobile.presentation.viewmodel.MainViewModel
  
  class MainActivity : ComponentActivity() {
-@@ -42,6 +47,20 @@ class MainActivity : ComponentActivity() {
-         }
-     }
- 
-+    /**
-+     * On TV (Fire TV Stick / Android TV) text is scaled up a little for 10-foot viewing. Applied
-+     * as a configuration override so it also reaches dialogs and popups.
-+     */
-+    override fun attachBaseContext(newBase: Context) {
-+        super.attachBaseContext(newBase)
-+        if (TvDevice.isTv(newBase)) {
-+            val override = Configuration().apply {
-+                fontScale = newBase.resources.configuration.fontScale * TvDevice.TV_FONT_SCALE
-+            }
-+            applyOverrideConfiguration(override)
-+        }
-+    }
-+
-     override fun onCreate(savedInstanceState: Bundle?) {
-         val splashScreen = installSplashScreen()
-         splashScreen.setKeepOnScreenCondition {
-@@ -52,8 +71,11 @@ class MainActivity : ComponentActivity() {
+@@ -52,8 +57,22 @@ class MainActivity : ComponentActivity() {
          requestNotificationPermission()
          viewModel.acceptIntent(intent)
  
 +        val isTv = TvDevice.isTv(this)
          setContent {
 -            StremioMobileApp(viewModel = viewModel)
-+            CompositionLocalProvider(LocalIsTvDevice provides isTv) {
++            // On TV text is scaled up a little for 10-foot viewing. LocalDensity is inherited by
++            // dialogs and popups too.
++            val baseDensity = LocalDensity.current
++            val density = if (isTv) {
++                Density(baseDensity.density, baseDensity.fontScale * TvDevice.TV_FONT_SCALE)
++            } else {
++                baseDensity
++            }
++            CompositionLocalProvider(
++                LocalIsTvDevice provides isTv,
++                LocalDensity provides density,
++            ) {
 +                StremioMobileApp(viewModel = viewModel)
 +            }
          }
@@ -1746,7 +1825,7 @@ index 0000000..4c10c6c
 +}
 diff --git a/app/src/main/java/com/stremio/mobile/presentation/tv/TvSupport.kt b/app/src/main/java/com/stremio/mobile/presentation/tv/TvSupport.kt
 new file mode 100644
-index 0000000..a760563
+index 0000000..d353aac
 --- /dev/null
 +++ b/app/src/main/java/com/stremio/mobile/presentation/tv/TvSupport.kt
 @@ -0,0 +1,271 @@
@@ -1805,7 +1884,7 @@ index 0000000..a760563
 + * experience is left untouched.
 + */
 +object TvDevice {
-+    /** Extra font scaling applied on TV for 10-foot readability (see MainActivity.attachBaseContext). */
++    /** Extra font scaling applied on TV for 10-foot readability (see MainActivity.onCreate). */
 +    const val TV_FONT_SCALE = 1.15f
 +
 +    @Volatile

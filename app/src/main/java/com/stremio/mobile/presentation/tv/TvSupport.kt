@@ -53,7 +53,7 @@ import kotlinx.coroutines.launch
  * experience is left untouched.
  */
 object TvDevice {
-    /** Extra font scaling applied on TV for 10-foot readability (see MainActivity.attachBaseContext). */
+    /** Extra font scaling applied on TV for 10-foot readability (see MainActivity.onCreate). */
     const val TV_FONT_SCALE = 1.15f
 
     @Volatile

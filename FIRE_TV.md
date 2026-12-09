@@ -13,14 +13,15 @@ qualunque dispositivo senza touchscreen).
 | `app/src/main/res/drawable/tv_banner.xml` | Nuovo banner 160×90 dp (320×180 px) per il launcher TV. |
 | `presentation/tv/TvSupport.kt` (nuovo) | Rilevamento TV (`TvDevice`), `LocalIsTvDevice`, `TvFocusIndication` (evidenziazione del focus per tutti i `clickable`), modificatori `tvFocusRing`, `tvFocusScale`, `tvFocusTrap`, `notFocusable`. |
 | `presentation/tv/TvNavigationRail.kt` (nuovo) | Barra di navigazione laterale (Cerca, Home, Discover, Library, Settings) usata su TV al posto della bottom bar. |
-| `MainActivity.kt` | Su TV: testo scalato del 15% per la visione a distanza (anche in dialog e popup) e flag TV fornito a Compose. |
+| `MainActivity.kt` | Su TV: testo scalato del 15% per la visione a distanza (tramite `LocalDensity`, vale anche per dialog e popup) e flag TV fornito a Compose. |
 | `StremioMobileApp.kt` | Indicazione di focus TV globale; tasto Indietro: dalle sezioni secondarie torna a Home, su Home serve una doppia pressione per uscire; focus intrappolato nella sovrapposizione in primo piano (ricerca, dettaglio, addon, stream); ripristino del focus sull'elemento di partenza alla chiusura; rail laterale; griglie a 6 colonne; dettaglio/addon limitati a 820 dp di larghezza. |
 | `PlayerScreen.kt` | Telecomando nel player: a controlli nascosti ←/→ = −/+ 10 s (durata configurabile nelle impostazioni), OK = play/pausa, ↑/↓/Menu = mostra i controlli; tasti media (Play/Pausa, Avanti veloce, Indietro veloce) sempre attivi; Indietro chiude prima i controlli e poi il player; auto-hide a 5 s su TV; il focus non esce mai dal player. |
 | `player/PlayerControls.kt` | Anello di focus su tutti i pulsanti, gli slider e le voci di menu; focus iniziale sul pulsante play/pausa (o su Indietro durante il buffering). |
 | `ThemedComponents.kt` | Anello di focus su Button/IconButton/TextButton/Switch/Slider; su TV vengono usati Switch e Slider Material (pilotabili con il D-pad) al posto delle varianti "Liquid Glass" solo touch. Le impostazioni restano identiche. |
 | `PosterComponents.kt`, `FeaturedHero.kt` | Poster ingranditi dell'8% quando hanno il focus; il carosello in evidenza non scorre da solo mentre ha il focus. |
 | `DetailSheet.kt`, `SettingsPanel.kt`, `AuthFlow.kt` | Anello di focus sugli elementi che non usano l'indicazione standard. |
-| `UpdateRepository.kt`, `app/build.gradle.kts` | Repository degli aggiornamenti in-app configurabile (`-PUPDATE_REPOSITORY=utente/repo`), così una build Fire TV non propone di installare la versione upstream per telefoni. |
+| `UpdateRepository.kt`, `app/build.gradle.kts` | Repository degli aggiornamenti in-app configurabile (`-PUPDATE_REPOSITORY=utente/repo`), così una build Fire TV non propone di installare la versione upstream per telefoni. `-PTARGET_ABIS=armeabi-v7a` limita la build a una sola architettura. |
+| `.gitignore` | Le librerie native precompilate (core Stremio, MPV) non sono più escluse dal repository. |
 | `.github/workflows/firetv-apk.yml` (nuovo) | Workflow GitHub Actions che compila l'APK per Fire TV con lo streaming server nativo incluso. |
 
 ### Comandi del telecomando
@@ -42,7 +43,15 @@ qualunque dispositivo senza touchscreen).
 
 ## Come ottenere l'APK
 
-Il Fire TV Stick Lite usa Fire OS 7 (Android 9) a 32 bit: serve l'APK **armeabi-v7a**.
+Il Fire TV Stick Lite usa Fire OS 7 (Android 9) a 32 bit: serve l'APK **armeabi-v7a**, ed è
+l'unico che il workflow Fire TV produce.
+
+> **Importante: le librerie native devono essere nel repository.** L'app non parte (si apre e si
+> chiude subito) se nell'APK mancano `libstremio_core_kotlin.so` e le librerie MPV. Si trovano in
+> `streamio-core-kotlin/stremio-core-kotlin/src/androidMain/jniLibs/` e in
+> `third_party/mpv-android-lib/app/src/main/jniLibs/`. Il `.gitignore` originale escludeva tutte
+> le cartelle `jniLibs`: quello incluso qui è corretto, e il workflow ora si ferma con un errore
+> chiaro se una libreria manca dal repository o dall'APK finale.
 
 ### Opzione A (consigliata): GitHub Actions, nessun SDK da installare
 
@@ -77,8 +86,11 @@ Il workflow incluso fa tutto da solo.
    (contenuto di `firetv.jks.b64`), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` (`firetv`),
    `ANDROID_KEY_PASSWORD`. Senza secret il workflow firma con una chiave temporanea.
 3. Scheda **Actions** → **Fire TV APK** → **Run workflow**. Dopo 20–40 minuti (la prima volta;
-   poi la cache accelera) trovi gli APK negli artifact dell'esecuzione e in **Releases**.
-4. Scarica `StremioMobile-vX.Y.Z-armeabi-v7a-release.apk`.
+   poi la cache accelera) trovi l'APK negli artifact dell'esecuzione e in **Releases**.
+4. Scarica `StremioMobile-vX.Y.Z-armeabi-v7a-release.apk` (è l'unico APK generato).
+
+Per aggiornare un repository già creato: copia il contenuto del nuovo zip sopra la cartella del
+repository (sovrascrivendo i file), poi `git add -A`, `git commit` e `git push`.
 
 ### Opzione B: build locale con Android Studio
 
@@ -100,7 +112,8 @@ export ANDROID_KEY_PASSWORD=...
 ./gradlew :mpv-android-lib:assembleRelease :app:assembleRelease
 ```
 
-L'APK è in `app/build/outputs/apk/release/` (file con `armeabi-v7a` nel nome).
+L'APK è in `app/build/outputs/apk/release/` (file con `armeabi-v7a` nel nome). Per generare solo
+quello aggiungi `-PTARGET_ABIS=armeabi-v7a` al comando.
 
 In alternativa, per una prova veloce: `./gradlew :app:assembleDebug` (firma di debug automatica,
 ma include LeakCanary ed è più pesante sul Fire Stick Lite).

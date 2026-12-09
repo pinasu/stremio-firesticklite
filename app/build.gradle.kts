@@ -12,7 +12,19 @@ fun stringPropertyOrEnv(name: String): String? =
     (findProperty(name) as? String)?.takeIf { it.isNotBlank() }
         ?: System.getenv(name)?.takeIf { it.isNotBlank() }
 
-val supportedAbis = listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
+val allAbis = listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
+// -PTARGET_ABIS=armeabi-v7a (comma separated) builds only those ABIs and skips the universal
+// APK. The Fire TV workflow uses it to produce the single APK needed by the Fire TV Stick Lite.
+val targetAbis = stringPropertyOrEnv("TARGET_ABIS")
+    ?.split(",")
+    ?.map { it.trim() }
+    ?.filter { it.isNotEmpty() }
+    ?.also { requested ->
+        val unknown = requested - allAbis.toSet()
+        if (unknown.isNotEmpty()) throw GradleException("Unknown TARGET_ABIS: $unknown (valid: $allAbis)")
+    }
+    ?.takeIf { it.isNotEmpty() }
+val supportedAbis = targetAbis ?: allAbis
 
 val releaseSigningValues = listOf(
     stringPropertyOrEnv("ANDROID_KEYSTORE_FILE"),
@@ -71,7 +83,7 @@ android {
             isEnable = true
             reset()
             include(*supportedAbis.toTypedArray())
-            isUniversalApk = true
+            isUniversalApk = targetAbis == null
         }
     }
 

@@ -21,15 +21,12 @@ out/
 # Log files
 *.log
 
-# Generated JNI libraries (built dynamically by cargo/gradle tasks)
-**/jniLibs/
-
-# The app intentionally excludes libc++ from vendored MPV and packages one
-# shared C++ runtime per ABI from the main app module.
-!app/src/main/jniLibs/
-!app/src/main/jniLibs/*/
-app/src/main/jniLibs/*/*
-!app/src/main/jniLibs/*/libc++_shared.so
+# Prebuilt native libraries that the app cannot start without MUST be committed:
+#   streamio-core-kotlin/.../jniLibs/*/libstremio_core_kotlin.so   (Stremio core)
+#   third_party/mpv-android-lib/app/src/main/jniLibs/*/*.so        (MPV player)
+#   app/src/main/jniLibs/*/libc++_shared.so                        (C++ runtime)
+# Only the stream server built by cargo/CI is generated and stays ignored.
+app/src/main/jniLibs/*/libstream_server.so
 
 # OS files
 .DS_Store

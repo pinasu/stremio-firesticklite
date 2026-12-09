@@ -1,6 +1,6 @@
 name: Fire TV APK
 
-# Builds a ready-to-sideload APK for Amazon Fire TV (Fire TV Stick Lite = armeabi-v7a) with the
+# Builds ONE ready-to-sideload APK for Amazon Fire TV Stick Lite (armeabi-v7a, 32 bit) with the
 # native Rust streaming server included. Run it from the "Actions" tab ("Run workflow").
 #
 # Signing: if the ANDROID_RELEASE_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS /
@@ -40,13 +40,6 @@ jobs:
             vcpkg-arch: arm
             android-abi: armeabi-v7a
             make-host: armv7a-linux-androideabi
-          # 64-bit Android TV boxes (e.g. Chromecast with Google TV, Fire TV Stick 4K Max).
-          - abi: arm64-v8a
-            rust-target: aarch64-linux-android
-            vcpkg-triplet: arm64-android
-            vcpkg-arch: arm64
-            android-abi: arm64-v8a
-            make-host: aarch64-linux-android
 
     env:
       VCPKG_BINARY_SOURCES: "clear;x-gha,readwrite"
@@ -154,6 +147,9 @@ jobs:
     runs-on: ubuntu-latest
     needs: build-stream-server
 
+    env:
+      TARGET_ABI: armeabi-v7a
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -167,12 +163,26 @@ jobs:
           path: app/src/main/jniLibs/
           merge-multiple: true
 
-      - name: Verify JNI libs
+      # The app closes at startup if one of these is missing from the repository (it happens
+      # when a .gitignore rule excludes the jniLibs folders), so fail early with a clear message.
+      - name: Verify native libraries in the repository
+        shell: bash
         run: |
-          for abi in armeabi-v7a arm64-v8a; do
-            test -f "app/src/main/jniLibs/${abi}/libstream_server.so"
-            ls -la "app/src/main/jniLibs/${abi}/"
+          missing=0
+          for lib in \
+            "app/src/main/jniLibs/${TARGET_ABI}/libstream_server.so" \
+            "app/src/main/jniLibs/${TARGET_ABI}/libc++_shared.so" \
+            "streamio-core-kotlin/stremio-core-kotlin/src/androidMain/jniLibs/${TARGET_ABI}/libstremio_core_kotlin.so" \
+            "third_party/mpv-android-lib/app/src/main/jniLibs/${TARGET_ABI}/libmpv.so" \
+            "third_party/mpv-android-lib/app/src/main/jniLibs/${TARGET_ABI}/libplayer.so"; do
+            if [[ -f "${lib}" ]]; then
+              echo "ok       ${lib}"
+            else
+              echo "::error::Missing native library: ${lib}"
+              missing=1
+            fi
           done
+          exit "${missing}"
 
       - name: Set up JDK
         uses: actions/setup-java@v4
@@ -238,19 +248,36 @@ jobs:
           -PVERSION_CODE=${VERSION_CODE}
           -PVERSION_NAME=${VERSION_NAME}
           -PUPDATE_REPOSITORY=${{ github.repository }}
+          -PTARGET_ABIS=${TARGET_ABI}
 
-      - name: Collect APKs
+      - name: Collect and verify the APK
         shell: bash
         run: |
-          rm -rf dist
-          python .github/scripts/collect-apks.py \
-            --metadata app/build/outputs/apk/release/output-metadata.json \
-            --apk-dir app/build/outputs/apk/release \
-            --output-dir dist \
-            --version-name "${VERSION_NAME}" \
-            --build-type release
+          rm -rf dist && mkdir dist
+          shopt -s nullglob
+          apks=(app/build/outputs/apk/release/*.apk)
+          if [[ "${#apks[@]}" -ne 1 ]]; then
+            echo "::error::Expected exactly one APK, found ${#apks[@]}: ${apks[*]}"
+            exit 1
+          fi
+          apk_name="StremioMobile-v${VERSION_NAME}-${TARGET_ABI}-release.apk"
+          cp "${apks[0]}" "dist/${apk_name}"
+
+          # Make sure every native library the app needs at startup is inside the APK.
+          contents="$(unzip -Z1 "dist/${apk_name}")"
+          missing=0
+          for lib in libstremio_core_kotlin.so libstream_server.so libc++_shared.so libmpv.so libplayer.so; do
+            if grep -qx "lib/${TARGET_ABI}/${lib}" <<< "${contents}"; then
+              echo "ok       lib/${TARGET_ABI}/${lib}"
+            else
+              echo "::error::The APK does not contain lib/${TARGET_ABI}/${lib}"
+              missing=1
+            fi
+          done
+          [[ "${missing}" -eq 0 ]]
+
+          (cd dist && sha256sum "${apk_name}" > "StremioMobile-v${VERSION_NAME}-SHA256SUMS.txt")
           ls -la dist
-          test -f "dist/StremioMobile-v${VERSION_NAME}-armeabi-v7a-release.apk"
 
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@v4
@@ -268,6 +295,6 @@ jobs:
           if ! gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
             gh release create "${RELEASE_TAG}" \
               --title "Stremio Fire TV ${VERSION_NAME}" \
-              --notes "Fire TV / Android TV build ${VERSION_NAME}. Fire TV Stick Lite: use the armeabi-v7a APK."
+              --notes "Fire TV / Android TV build ${VERSION_NAME}. APK for Fire TV Stick Lite (armeabi-v7a)."
           fi
           gh release upload "${RELEASE_TAG}" dist/* --clobber
