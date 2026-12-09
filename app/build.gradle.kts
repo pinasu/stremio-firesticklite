@@ -80,8 +80,12 @@ android {
         targetSdk = 37
         versionCode = stringPropertyOrEnv("VERSION_CODE")?.toIntOrNull() ?: 1
         versionName = stringPropertyOrEnv("VERSION_NAME") ?: "0.1.0"
-        ndk {
-            abiFilters.addAll(supportedAbis)
+        // With -PTARGET_ABIS the ABI splits alone select the libraries: AGP 9 rejects ndk.abiFilters
+        // that overlap split filters when no universal APK is built ("Conflicting configuration").
+        if (targetAbis == null) {
+            ndk {
+                abiFilters.addAll(supportedAbis)
+            }
         }
         buildConfigField("String", "POSTHOG_API_KEY", "\"$posthogApiKey\"")
         buildConfigField("String", "POSTHOG_HOST", "\"$posthogHost\"")
