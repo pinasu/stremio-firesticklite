@@ -1,6 +1,7 @@
 package com.stremio.mobile.presentation.screens
 
 import com.stremio.mobile.presentation.tv.tvFocusRing
+import com.stremio.mobile.presentation.tv.tvInitialFocus
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -208,7 +209,9 @@ fun DetailSheet(
                     onClick = onOpenStreams,
                     modifier = Modifier
                         .weight(1f)
-                        .height(52.dp),
+                        .height(52.dp)
+                        // TV: focus Play as soon as the details are loaded.
+                        .tvInitialFocus(key = details.isLoading, enabled = !details.isLoading),
                     enabled = !details.isLoading,
                     tint = AccentGreen,
                 )

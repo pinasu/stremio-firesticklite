@@ -24,7 +24,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.runtime.rememberCoroutineScope
+import com.stremio.mobile.presentation.tv.LocalIsTvDevice
+import com.stremio.mobile.presentation.tv.requestFocusRetrying
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -68,6 +79,12 @@ fun FeaturedHeroPager(
     // On TV the auto-advance pauses while the hero has D-pad focus, otherwise the focused page
     // would slide away from under the user.
     var heroHasFocus by remember { mutableStateOf(false) }
+    // TV: ←/→ on the focused hero change page (the pager does not do it by itself); focus then
+    // follows the new page's card. ← on the first page is not consumed, so it reaches the rail.
+    val isTv = LocalIsTvDevice.current
+    val scope = rememberCoroutineScope()
+    val currentCardFocus = remember { FocusRequester() }
+    var currentCardFocused by remember { mutableStateOf(false) }
 
     LaunchedEffect(key1 = items) {
         while (true) {
@@ -84,6 +101,28 @@ fun FeaturedHeroPager(
             .fillMaxWidth()
             .height(230.dp)
             .onFocusChanged { heroHasFocus = it.hasFocus }
+            .then(
+                if (isTv) {
+                    Modifier.onPreviewKeyEvent { event ->
+                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        val page = pagerState.targetPage
+                        val target = when (event.key) {
+                            Key.DirectionRight -> (page + 1) % items.size
+                            Key.DirectionLeft -> if (page == 0) return@onPreviewKeyEvent false else page - 1
+                            else -> return@onPreviewKeyEvent false
+                        }
+                        scope.launch {
+                            pagerState.animateScrollToPage(target)
+                            // The flag may still describe the previous (now off-screen) card.
+                            currentCardFocused = false
+                            currentCardFocus.requestFocusRetrying { currentCardFocused }
+                        }
+                        true
+                    }
+                } else {
+                    Modifier
+                }
+            )
     ) {
         HorizontalPager(
             state = pagerState,
@@ -92,6 +131,13 @@ fun FeaturedHeroPager(
             FeaturedHeroCard(
                 item = items[page],
                 onClick = onClick,
+                modifier = if (isTv && page == pagerState.currentPage) {
+                    Modifier
+                        .focusRequester(currentCardFocus)
+                        .onFocusChanged { currentCardFocused = it.isFocused || it.hasFocus }
+                } else {
+                    Modifier
+                },
             )
         }
 

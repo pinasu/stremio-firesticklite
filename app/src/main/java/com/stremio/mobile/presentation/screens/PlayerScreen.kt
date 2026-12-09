@@ -2,6 +2,7 @@ package com.stremio.mobile.presentation.screens
 
 import android.os.Build
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -10,6 +11,7 @@ import android.content.pm.ActivityInfo
 import android.media.AudioManager
 import android.net.Uri
 import android.view.View
+import android.widget.Toast
 import android.view.KeyEvent as AndroidKeyEvent
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
@@ -23,6 +25,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import com.stremio.mobile.presentation.tv.LocalIsTvDevice
 import com.stremio.mobile.presentation.tv.tvFocusTrap
+import com.stremio.mobile.presentation.tv.requestFocusRetrying
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -223,6 +226,21 @@ fun PlayerScreen(
     val localSubtitleLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let(onLocalSubtitlePicked)
     }
+    // Hidden on TV (no file picker there), and guarded anyway: no DocumentsUI must not crash.
+    val launchLocalSubtitlePicker = {
+        try {
+            localSubtitleLauncher.launch(
+                arrayOf(
+                    "application/x-subrip",
+                    "text/vtt",
+                    "text/plain",
+                    "application/octet-stream",
+                )
+            )
+        } catch (e: ActivityNotFoundException) {
+            Toast.makeText(context, "No file picker available on this device", Toast.LENGTH_LONG).show()
+        }
+    }
 
     // Gesture state lives in its own holder (PlayerGestures.kt) so that background player-state
     // changes (buffering, play/pause) can't resurface the controls overlay mid-gesture.
@@ -267,6 +285,30 @@ fun PlayerScreen(
     // Stats Panel
     var showStatsPanel by remember { mutableStateOf(false) }
     var torrentStats by remember { mutableStateOf<JSONObject?>(null) }
+    // Back closes the stats panel first (registered after the main handler, so it wins).
+    BackHandler(enabled = showStatsPanel && torrentStats != null) { showStatsPanel = false }
+
+    // TV: the "More" menu and the player dialogs are separate windows, so remote key presses
+    // there never reach handleTvKey: keep the controls up while any of them is open instead of
+    // auto-hiding them from under the user.
+    var controlsMenuOpen by remember { mutableStateOf(false) }
+    val tvHoldControls = isTv && (controlsMenuOpen || showAudioDialog || showSubtitleDialog || showStatsPanel)
+
+    // TV: the next-episode popup and the "Try Next Best Stream" banner live outside the
+    // controls; when one appears, D-pad focus moves to its button so OK triggers it.
+    val nextPopupVisible = showNextVideoPopup && nextVideo != null
+    val tvPopupVisible = isTv && (nextPopupVisible || showNoSeedsBanner)
+    val tvPopupFocus = remember { FocusRequester() }
+    var tvPopupFocused by remember { mutableStateOf(false) }
+    // Back while the popup has focus: dismiss the next-episode popup / leave the banner, but
+    // stay in the player.
+    BackHandler(enabled = isTv && tvPopupFocused) {
+        if (nextPopupVisible) {
+            onDismissNextVideoPopup()
+        } else {
+            runCatching { if (showControls) tvPrimaryFocus.requestFocus() else tvSinkFocus.requestFocus() }
+        }
+    }
 
     val infoHash = remember(activeUri) {
         activeUri?.let { uri ->
@@ -424,8 +466,8 @@ fun PlayerScreen(
     }
 
     // Inactivity Auto-Hide Timer
-    LaunchedEffect(showControls, isPlaying, lastActivityTime) {
-        if (showControls && isPlaying) {
+    LaunchedEffect(showControls, isPlaying, lastActivityTime, tvHoldControls) {
+        if (showControls && isPlaying && !tvHoldControls) {
             // A little longer on TV, where the controls are operated from a remote.
             val hideAfterMs = if (isTv) 5000L else 3000L
             delay(hideAfterMs)
@@ -634,6 +676,7 @@ fun PlayerScreen(
             resetActivityTimer()
         },
         tvPrimaryFocusRequester = if (isTv) tvPrimaryFocus else null,
+        onMenuExpandedChange = { controlsMenuOpen = it },
     )
 
     // Seek used by the remote while the controls are hidden: like a double-tap, it shows only
@@ -721,12 +764,22 @@ fun PlayerScreen(
             if (playbackError != null) return@LaunchedEffect
             repeat(20) {
                 runCatching {
-                    if (showControls) tvPrimaryFocus.requestFocus() else tvSinkFocus.requestFocus()
+                    when {
+                        showControls -> tvPrimaryFocus.requestFocus()
+                        // Controls hidden while a popup is up: keep (or put) focus on the popup.
+                        tvPopupVisible -> tvPopupFocus.requestFocus()
+                        else -> tvSinkFocus.requestFocus()
+                    }
                 }
                 delay(50)
-                if (!showControls && tvSinkFocused) return@LaunchedEffect
+                if (!showControls && (tvSinkFocused || tvPopupFocused)) return@LaunchedEffect
                 if (showControls && tvPlayerHasFocus && !tvSinkFocused) return@LaunchedEffect
             }
+        }
+        // A popup (next episode / next best stream) appeared: move focus to its button.
+        LaunchedEffect(tvPopupVisible, nextPopupVisible) {
+            if (!tvPopupVisible || playbackError != null) return@LaunchedEffect
+            tvPopupFocus.requestFocusRetrying { tvPopupFocused }
         }
         // Safety net: if the focused control disappears (e.g. buffering hides the centre
         // button), put focus back inside the player instead of losing it.
@@ -736,7 +789,11 @@ fun PlayerScreen(
             repeat(10) {
                 if (tvPlayerHasFocus || playbackError != null) return@LaunchedEffect
                 runCatching {
-                    if (showControls) tvPrimaryFocus.requestFocus() else tvSinkFocus.requestFocus()
+                    when {
+                        showControls -> tvPrimaryFocus.requestFocus()
+                        tvPopupVisible -> tvPopupFocus.requestFocus()
+                        else -> tvSinkFocus.requestFocus()
+                    }
                 }
                 delay(100)
             }
@@ -1061,6 +1118,14 @@ fun PlayerScreen(
                 NoSeedsBanner(
                     reason = noSeedsReason ?: "No seeds found for this stream.",
                     onPlayNextBestStream = onPlayNextBestStream,
+                    // The next-episode popup takes the focus when both are shown.
+                    buttonModifier = if (isTv && !nextPopupVisible) {
+                        Modifier
+                            .focusRequester(tvPopupFocus)
+                            .onFocusChanged { tvPopupFocused = it.hasFocus }
+                    } else {
+                        Modifier
+                    },
                 )
             }
         }
@@ -1076,6 +1141,13 @@ fun PlayerScreen(
                     video = nextVideo,
                     onPlayNext = onPlayNext,
                     onDismiss = onDismissNextVideoPopup,
+                    // Focus tracked on the whole popup, so Back also works from the X button.
+                    modifier = if (isTv) {
+                        Modifier.onFocusChanged { tvPopupFocused = it.hasFocus }
+                    } else {
+                        Modifier
+                    },
+                    playButtonModifier = if (isTv) Modifier.focusRequester(tvPopupFocus) else Modifier,
                 )
             }
         }
@@ -1125,16 +1197,7 @@ fun PlayerScreen(
                 subtitleDelayMs = delay
                 onSubtitleStyleChanged(subtitleStyle.copy(delayMs = delay))
             },
-            onImportLocalSubtitle = {
-                localSubtitleLauncher.launch(
-                    arrayOf(
-                        "application/x-subrip",
-                        "text/vtt",
-                        "text/plain",
-                        "application/octet-stream",
-                    )
-                )
-            },
+            onImportLocalSubtitle = launchLocalSubtitlePicker,
             onDismiss = { showSubtitleDialog = false }
         )
     }
@@ -1144,6 +1207,7 @@ fun PlayerScreen(
 fun NoSeedsBanner(
     reason: String,
     onPlayNextBestStream: () -> Unit,
+    buttonModifier: Modifier = Modifier,
 ) {
     Row(
         modifier = Modifier
@@ -1170,6 +1234,7 @@ fun NoSeedsBanner(
             text = "Try Next Best Stream",
             onClick = onPlayNextBestStream,
             containerColor = AccentPurple,
+            modifier = buttonModifier,
         )
     }
 }
@@ -1179,9 +1244,11 @@ fun NextEpisodePopup(
     video: com.stremio.core.types.resource.Video,
     onPlayNext: () -> Unit,
     onDismiss: () -> Unit,
+    playButtonModifier: Modifier = Modifier,
+    modifier: Modifier = Modifier,
 ) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .width(300.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(Color(0xF2141422))
@@ -1235,7 +1302,7 @@ fun NextEpisodePopup(
             imageVector = Icons.Filled.PlayArrow,
             contentDescription = "Play next episode",
             onClick = onPlayNext,
-            modifier = Modifier
+            modifier = playButtonModifier
                 .size(36.dp),
             selected = true,
         )
@@ -1383,7 +1450,8 @@ fun WebSubtitlesDialog(
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
                     )
-                    ThemedButton(
+                    // No file picker (DocumentsUI) on Fire TV: hide the local import there.
+                    if (!LocalIsTvDevice.current) ThemedButton(
                         onClick = onImportLocalSubtitle,
                         containerColor = Color.Transparent,
                     ) {
@@ -1618,7 +1686,9 @@ private fun SubtitleVariantRow(
             )
         }
 
-        if (!track.embedded) {
+        // Open / copy URL / copy ID make no sense with a remote (no browser, no clipboard use):
+        // hidden on TV, so each row is a single focus stop.
+        if (!track.embedded && !LocalIsTvDevice.current) {
             Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 if (!downloadUrl.isNullOrBlank()) {
                     ThemedIconButton(

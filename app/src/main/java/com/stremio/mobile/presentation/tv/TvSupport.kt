@@ -9,7 +9,10 @@ import android.content.res.Configuration
 import android.os.Build
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.IndicationNodeFactory
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.interaction.FocusInteraction
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
@@ -18,12 +21,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -38,9 +43,16 @@ import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.node.invalidateDraw
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -233,15 +245,21 @@ fun Modifier.tvFocusScale(focusedScale: Float = 1.08f): Modifier = composed {
  *
  * [active] must be true only for the top-most overlay: a programmatic `requestFocus()` on another
  * overlay also runs `onExit`, so an inactive trap must let focus go.
+ *
+ * [contentKey]: change it whenever the overlay swaps its content (e.g. episodes -> loading ->
+ * streams). If the focused element disappeared with the old content, focus is pulled back inside
+ * the overlay instead of being lost (or falling onto the screen underneath).
  */
-fun Modifier.tvFocusTrap(active: Boolean = true): Modifier = composed {
+fun Modifier.tvFocusTrap(active: Boolean = true, contentKey: Any? = null): Modifier = composed {
     if (!LocalIsTvDevice.current) return@composed Modifier
     val requester = remember { FocusRequester() }
     val currentActive by rememberUpdatedState(active)
     var hasFocus by remember { mutableStateOf(false) }
 
-    LaunchedEffect(active) {
+    LaunchedEffect(active, contentKey) {
         if (!active) return@LaunchedEffect
+        // Let the content swap settle: the old focused element is removed during this frame.
+        delay(50)
         // Content may need a few frames to be laid out (lazy lists, async data): retry briefly.
         repeat(20) {
             if (hasFocus) return@LaunchedEffect
@@ -259,6 +277,109 @@ fun Modifier.tvFocusTrap(active: Boolean = true): Modifier = composed {
             }
         }
         .focusGroup()
+}
+
+/**
+ * TV only: moves D-pad focus to this element when it enters the composition and whenever [key]
+ * changes (retrying briefly while the content is laid out). Does nothing while [enabled] is false
+ * or once the element already has focus.
+ */
+fun Modifier.tvInitialFocus(key: Any? = Unit, enabled: Boolean = true): Modifier = composed {
+    if (!LocalIsTvDevice.current) return@composed Modifier
+    val requester = remember { FocusRequester() }
+    var hasFocus by remember { mutableStateOf(false) }
+    LaunchedEffect(key, enabled) {
+        if (!enabled) return@LaunchedEffect
+        requester.requestFocusRetrying { hasFocus }
+    }
+    Modifier
+        .focusRequester(requester)
+        .onFocusChanged { hasFocus = it.hasFocus }
+}
+
+/**
+ * Requests focus on this requester, retrying for about one second while the target is not yet
+ * composed or laid out (lazy lists, async content). Stops as soon as [isFocused] returns true.
+ */
+suspend fun FocusRequester.requestFocusRetrying(attempts: Int = 20, isFocused: () -> Boolean) {
+    repeat(attempts) {
+        if (isFocused()) return
+        runCatching { requestFocus() }
+        delay(50)
+    }
+}
+
+/**
+ * TV only: D-pad handling for sliders. Left/Right change the value by [stepFraction] of the
+ * range (calling [onValueChange] on every press and [onValueChangeFinished] when the key is
+ * released), while Up/Down always move focus to the neighbouring element instead of being
+ * swallowed by the slider. Apply it to the slider's modifier.
+ */
+fun Modifier.tvSliderKeys(
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
+    stepFraction: Float = 0.05f,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: (() -> Unit)? = null,
+): Modifier = composed {
+    if (!LocalIsTvDevice.current) return@composed Modifier
+    val focusManager = LocalFocusManager.current
+    val currentValue by rememberUpdatedState(value)
+    val currentOnValueChange by rememberUpdatedState(onValueChange)
+    val currentOnFinished by rememberUpdatedState(onValueChangeFinished)
+    Modifier.onPreviewKeyEvent { event ->
+        val isDown = event.type == KeyEventType.KeyDown
+        val isUp = event.type == KeyEventType.KeyUp
+        when (event.key) {
+            Key.DirectionLeft, Key.DirectionRight -> {
+                if (isDown) {
+                    val span = valueRange.endInclusive - valueRange.start
+                    val delta = span * stepFraction * if (event.key == Key.DirectionRight) 1f else -1f
+                    val next = (currentValue + delta).coerceIn(valueRange.start, valueRange.endInclusive)
+                    if (next != currentValue) currentOnValueChange(next)
+                } else if (isUp) {
+                    currentOnFinished?.invoke()
+                }
+                true
+            }
+            Key.DirectionUp, Key.DirectionDown -> {
+                if (isDown) {
+                    focusManager.moveFocus(
+                        if (event.key == Key.DirectionUp) FocusDirection.Up else FocusDirection.Down,
+                    )
+                }
+                true
+            }
+            else -> false
+        }
+    }
+}
+
+/**
+ * TV only: makes a scrollable text container (e.g. a long dialog body) reachable by the D-pad and
+ * scrolls it with Up/Down. At the ends the key is not consumed, so focus moves on to the dialog
+ * buttons. Place it right before `verticalScroll(scrollState)`.
+ */
+fun Modifier.tvDpadScroll(scrollState: ScrollState): Modifier = composed {
+    if (!LocalIsTvDevice.current) return@composed Modifier
+    val scope = rememberCoroutineScope()
+    val stepPx = with(LocalDensity.current) { 96.dp.toPx() }
+    Modifier
+        .tvFocusRing(RoundedCornerShape(8.dp))
+        .onPreviewKeyEvent { event ->
+            val forward = when (event.key) {
+                Key.DirectionDown -> true
+                Key.DirectionUp -> false
+                else -> return@onPreviewKeyEvent false
+            }
+            val canScroll = if (forward) scrollState.canScrollForward else scrollState.canScrollBackward
+            if (!canScroll) return@onPreviewKeyEvent false
+            if (event.type == KeyEventType.KeyDown) {
+                scope.launch { scrollState.animateScrollBy(if (forward) stepPx else -stepPx) }
+            }
+            true
+        }
+        .focusable()
 }
 
 /** Makes a clickable (e.g. a scrim or a click-blocking container) unreachable by the D-pad. */

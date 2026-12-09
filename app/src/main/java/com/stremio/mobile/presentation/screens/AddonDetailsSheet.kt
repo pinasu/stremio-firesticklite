@@ -1,7 +1,5 @@
 package com.stremio.mobile.presentation.screens
 
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -25,12 +23,15 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -40,9 +41,11 @@ import com.stremio.mobile.core.theme.AccentPurple
 import com.stremio.mobile.core.theme.MutedText
 import com.stremio.mobile.core.theme.SearchBackground
 import com.stremio.mobile.data.model.AddonItem
+import com.stremio.mobile.presentation.components.ConfirmUninstallDialog
 import com.stremio.mobile.presentation.components.GlassPill
 import com.stremio.mobile.presentation.components.ThemedButton
 import com.stremio.mobile.presentation.state.AddonDetailsUiState
+import com.stremio.mobile.presentation.tv.rememberExternalLinkLauncher
 
 @Composable
 fun AddonDetailsSheet(
@@ -53,8 +56,9 @@ fun AddonDetailsSheet(
     onUpgrade: (AddonItem) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val context = LocalContext.current
+    val linkLauncher = rememberExternalLinkLauncher()
     val addon = details.addon
+    var confirmUninstall by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier
@@ -171,7 +175,8 @@ fun AddonDetailsSheet(
                             text = "Configure",
                             onClick = {
                                 val url = addon.transportUrl.replace("manifest.json", "configure")
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                // TV: shows the URL to open on a phone (no browser on Fire TV).
+                                linkLauncher.open("Configure ${addon.name}", url)
                             },
                             containerColor = Color(0x26FFFFFF),
                         )
@@ -186,10 +191,20 @@ fun AddonDetailsSheet(
                         }
                         ThemedButton(
                             text = if (addon.uninstallable) "Uninstall" else "Protected",
-                            onClick = { onUninstall(addon) },
+                            onClick = { confirmUninstall = true },
                             enabled = addon.uninstallable,
                             containerColor = Color(0xFFD32F2F),
                         )
+                        if (confirmUninstall) {
+                            ConfirmUninstallDialog(
+                                addonName = addon.name,
+                                onConfirm = {
+                                    confirmUninstall = false
+                                    onUninstall(addon)
+                                },
+                                onDismiss = { confirmUninstall = false },
+                            )
+                        }
                     } else {
                         ThemedButton(
                             text = "Install",

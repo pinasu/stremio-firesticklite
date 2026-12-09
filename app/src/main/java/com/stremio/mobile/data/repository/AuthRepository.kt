@@ -1,8 +1,10 @@
 package com.stremio.mobile.data.repository
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import com.stremio.mobile.core.StremioCore
 import com.stremio.mobile.data.model.LIQUID_GLASS_RECOMMENDED_GLOBAL_ALPHA
 import com.stremio.mobile.data.model.LocalStreamSelection
@@ -272,11 +274,21 @@ class AuthRepository(
         return (System.currentTimeMillis() / 1000) < (createdAtSeconds + expiresAtSeconds)
     }
 
+    /** Trakt authorization page for the logged-in user, or null when not logged in. */
+    fun traktAuthUrl(): String? {
+        val user = runCatching { core.getCtx().profile.auth?.user }.getOrNull() ?: return null
+        return "https://www.strem.io/trakt/auth/${user.id}"
+    }
+
     fun authenticateTrakt(context: Context) {
-        val user = runCatching { core.getCtx().profile.auth?.user }.getOrNull() ?: return
-        val url = "https://www.strem.io/trakt/auth/${user.id}"
+        val url = traktAuthUrl() ?: return
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-        context.startActivity(intent)
+        try {
+            context.startActivity(intent)
+        } catch (e: ActivityNotFoundException) {
+            // No browser (e.g. Fire TV without Silk): don't crash.
+            Toast.makeText(context, "No browser available. Open $url on another device.", Toast.LENGTH_LONG).show()
+        }
     }
 
     suspend fun logoutTrakt() {

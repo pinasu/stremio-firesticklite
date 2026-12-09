@@ -2,6 +2,7 @@ package com.stremio.mobile.presentation.components
 
 import com.stremio.mobile.presentation.tv.LocalIsTvDevice
 import com.stremio.mobile.presentation.tv.tvFocusRing
+import com.stremio.mobile.presentation.tv.tvSliderKeys
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -548,7 +549,20 @@ fun ThemedSlider(
             },
             onValueChangeFinished = onValueChangeFinished,
             valueRange = valueRange,
-            modifier = Modifier.tvFocusRing(RoundedCornerShape(999.dp)).then(modifier),
+            modifier = Modifier
+                .tvFocusRing(RoundedCornerShape(999.dp))
+                // TV: ←/→ move by 5% of the range, ↑/↓ leave the slider instead of changing it.
+                .tvSliderKeys(
+                    value = value,
+                    valueRange = valueRange,
+                    stepFraction = 0.05f,
+                    onValueChange = {
+                        triggerHaptic()
+                        onValueChange(it)
+                    },
+                    onValueChangeFinished = onValueChangeFinished,
+                )
+                .then(modifier),
             colors = SliderDefaults.colors(
                 thumbColor = AccentPurple,
                 activeTrackColor = AccentPurple

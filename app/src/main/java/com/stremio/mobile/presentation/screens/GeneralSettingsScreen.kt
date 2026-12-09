@@ -1,8 +1,6 @@
 package com.stremio.mobile.presentation.screens
 
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
@@ -39,6 +37,9 @@ import com.stremio.mobile.core.theme.MutedText
 import com.stremio.mobile.presentation.components.ThemedCard
 import com.stremio.mobile.presentation.components.ThemedButton
 import com.stremio.mobile.presentation.components.rememberGlobalHapticFeedback
+import com.stremio.mobile.presentation.tv.LocalIsTvDevice
+import com.stremio.mobile.presentation.tv.rememberExternalLinkLauncher
+import com.stremio.mobile.presentation.tv.tvDpadScroll
 
 @Composable
 fun GeneralSettingsScreen(
@@ -47,9 +48,12 @@ fun GeneralSettingsScreen(
     onAuthenticateTrakt: (Context) -> Unit,
     onLogoutTrakt: () -> Unit,
     onInstallTraktAddon: () -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    traktAuthUrl: () -> String? = { null },
 ) {
     val context = LocalContext.current
+    val isTv = LocalIsTvDevice.current
+    val linkLauncher = rememberExternalLinkLauncher()
     Column(
         modifier = Modifier.padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -116,7 +120,15 @@ fun GeneralSettingsScreen(
                     } else {
                         ThemedButton(
                             text = "Authenticate Trakt",
-                            onClick = { onAuthenticateTrakt(context) },
+                            onClick = {
+                                val url = if (isTv) traktAuthUrl() else null
+                                if (url != null) {
+                                    // TV: no browser, show the URL to open on a phone.
+                                    linkLauncher.open("Authenticate Trakt", url)
+                                } else {
+                                    onAuthenticateTrakt(context)
+                                }
+                            },
                             enabled = isAuthenticated,
                             containerColor = AccentPurple,
                             modifier = Modifier.fillMaxWidth()
@@ -156,7 +168,7 @@ private fun SettingsLinkRow(
     title: String,
     url: String
 ) {
-    val context = LocalContext.current
+    val linkLauncher = rememberExternalLinkLauncher()
     val triggerHaptic = rememberGlobalHapticFeedback()
     ThemedCard(
         modifier = Modifier.fillMaxWidth(),
@@ -167,8 +179,7 @@ private fun SettingsLinkRow(
                 .fillMaxWidth()
                 .clickable {
                     triggerHaptic()
-                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                    context.startActivity(intent)
+                    linkLauncher.open(title, url)
                 }
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -208,6 +219,8 @@ fun PrivacyPolicyDialog(onDismiss: () -> Unit) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    // TV: focusable so Up/Down scroll the policy text.
+                    .tvDpadScroll(scrollState)
                     .verticalScroll(scrollState),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {

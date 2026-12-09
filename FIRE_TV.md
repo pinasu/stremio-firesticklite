@@ -38,8 +38,24 @@ qualunque dispositivo senza touchscreen).
 | Player, controlli nascosti | OK | Play/pausa e mostra i controlli |
 | Player, controlli nascosti | ↑ / ↓ / Menu | Mostra i controlli |
 | Player, controlli visibili | Indietro | Nasconde i controlli (seconda pressione: esce) |
-| Player, sulla barra di avanzamento | ← / → | Scorre dell'1% della durata |
+| Player, sulla barra di avanzamento | ← / → | Sposta la posizione mostrata dell'1% della durata; il seek parte al rilascio del tasto (dopo 0,6 s senza altre pressioni) |
+| Player, sulla barra di avanzamento | ↑ / ↓ | Sposta il focus sui pulsanti (non cambia la posizione) |
+| Player, popup "prossimo episodio" / banner "Try Next Best Stream" | — | Quando compaiono ricevono il focus: OK li attiva |
+| Player, popup "prossimo episodio" con il focus | Indietro | Chiude il popup (non esce dal player) |
+| Player, menu "More" o dialog audio/sottotitoli/statistiche aperti | — | I controlli non si nascondono da soli |
+| Player, statistiche torrent visibili | Indietro | Chiude il pannello statistiche |
 | Player | ⏯ ⏪ ⏩ | Play/pausa, −10 s, +10 s |
+| Login / Registrazione | Indietro | Torna alla schermata iniziale (non esce dall'app) |
+| Login / Registrazione, tastiera | Avanti / Fine | Passa al campo successivo / invia il login |
+| Impostazioni, sottomenu | Indietro | Torna al menu principale (Liquid Glass Lab: torna a Interface, come la freccia) |
+| Cambio sezione/sottomenu, SEE ALL | — | Il focus va sul primo elemento del nuovo contenuto (se non si è sulla barra laterale) |
+| Slider nelle impostazioni | ← / → | ±5% |
+| Slider nelle impostazioni | ↑ / ↓ | Sposta il focus (non cambia il valore) |
+| Carosello in evidenza | ← / → | Pagina precedente/successiva (← sulla prima pagina entra nella barra laterale) |
+| Menu a tendina dei filtri | OK | Si apre con il focus sulla voce selezionata |
+| Dialog con testo lungo (privacy) | ↑ / ↓ | Scorre il testo, poi passa ai pulsanti |
+| Dialog "Downloading Update" | Indietro / Cancel | Annulla il download |
+| Dialog "Streaming Server Error" | Indietro | Chiude il dialog (Exit esce dall'app) |
 
 ## Come ottenere l'APK
 
@@ -151,8 +167,14 @@ di installare.
   1 GB di RAM.
 - Il player predefinito ExoPlayer usa la decodifica hardware ed è la scelta migliore; MPV resta
   disponibile nelle impostazioni del player.
-- Login con Facebook e autenticazione Trakt aprono il browser: su Fire TV serve un browser
-  installato (Silk). Il login con email e password funziona direttamente.
+- Su TV il login con Facebook è nascosto (richiede app/browser). Autenticazione Trakt,
+  "Configure" degli addon e i link delle impostazioni mostrano l'indirizzo in un dialog, da
+  aprire sul telefono o sul computer (con "Open on this device" si può provare comunque, se è
+  installato un browser come Silk). Nessuno di questi pulsanti fa più crashare l'app se manca
+  il browser. Il login con email e password funziona direttamente.
+- Su TV sono nascosti anche: import di sottotitoli locali (manca il selettore di file), il
+  pulsante Mute del player (il volume è della TV) e le icone apri/copia URL dei sottotitoli.
+- La disinstallazione di un addon chiede conferma (il focus parte su "Cancel").
 - Il campo di ricerca apre la tastiera a schermo di Fire TV; ↑/↓ escono dal campo.
 
 ## Aggiornamenti in-app, telemetria e sicurezza

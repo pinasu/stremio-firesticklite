@@ -16,9 +16,15 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Extension
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -34,6 +40,8 @@ import com.stremio.mobile.core.theme.GlassSurface
 import com.stremio.mobile.core.theme.MutedText
 import com.stremio.mobile.core.theme.SearchBackground
 import com.stremio.mobile.data.model.AddonItem
+import com.stremio.mobile.presentation.tv.tvFocusRing
+import com.stremio.mobile.presentation.tv.tvInitialFocus
 
 /** A single addon in the management list: tap opens details, the trailing button installs/uninstalls. */
 @Composable
@@ -146,9 +154,20 @@ private fun AddonActionButton(
     onUninstall: () -> Unit,
 ) {
     if (addon.installed) {
+        var confirmUninstall by remember { mutableStateOf(false) }
+        if (confirmUninstall) {
+            ConfirmUninstallDialog(
+                addonName = addon.name,
+                onConfirm = {
+                    confirmUninstall = false
+                    onUninstall()
+                },
+                onDismiss = { confirmUninstall = false },
+            )
+        }
         ThemedButton(
             text = if (addon.uninstallable) "Uninstall" else "Installed",
-            onClick = onUninstall,
+            onClick = { confirmUninstall = true },
             enabled = addon.uninstallable,
             containerColor = Color(0x26FFFFFF),
             modifier = Modifier
@@ -186,4 +205,52 @@ private fun AddonBadge(text: String) {
             overflow = TextOverflow.Clip,
         )
     }
+}
+
+/** Asks for confirmation before an addon is uninstalled (one stray OK on the remote is enough). */
+@Composable
+fun ConfirmUninstallDialog(
+    addonName: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "Uninstall addon?",
+                color = Color.White,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+            )
+        },
+        text = {
+            Text(
+                text = "$addonName will be removed from your account.",
+                color = MutedText,
+                fontSize = 14.sp,
+            )
+        },
+        confirmButton = {
+            TextButton(
+                modifier = Modifier.tvFocusRing(RoundedCornerShape(999.dp)),
+                onClick = onConfirm,
+            ) {
+                Text(text = "Uninstall", color = Color(0xFFE57373), fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(
+                // Safe default for the remote: OK right after opening the dialog cancels.
+                modifier = Modifier
+                    .tvFocusRing(RoundedCornerShape(999.dp))
+                    .tvInitialFocus(),
+                onClick = onDismiss,
+            ) {
+                Text(text = "Cancel", color = MutedText)
+            }
+        },
+        containerColor = Color(0xFF2A2935),
+        shape = RoundedCornerShape(20.dp),
+    )
 }

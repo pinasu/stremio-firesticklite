@@ -26,6 +26,11 @@ import com.stremio.mobile.presentation.tv.findActivityOrNull
 import com.stremio.mobile.presentation.tv.notFocusable
 import com.stremio.mobile.presentation.tv.tvFocusRing
 import com.stremio.mobile.presentation.tv.tvFocusTrap
+import com.stremio.mobile.presentation.tv.requestFocusRetrying
+import com.stremio.mobile.presentation.tv.tvDpadScroll
+import com.stremio.mobile.presentation.tv.tvInitialFocus
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
@@ -123,6 +128,8 @@ fun StremioMobileApp(viewModel: MainViewModel) {
     val searchOnTop = searchOpen && !detailsOpen && !addonDetailsOpen && !streamsOpen && !isPlayerOpen
     val anyOverlayOpen = isPlayerOpen || streamsOpen || detailsOpen || addonDetailsOpen || searchOpen
     val boardFocusRequester = remember { FocusRequester() }
+    // Bumped when focus must go to the board content even if the rail had it (SEE ALL from search).
+    var focusContentTrigger by remember { mutableStateOf(0) }
     var boardHasFocus by remember { mutableStateOf(false) }
 
     // Lowest-priority Back handler (registered first, so every screen/overlay handler wins):
@@ -225,6 +232,7 @@ fun StremioMobileApp(viewModel: MainViewModel) {
                     onUpdateProfileSettings = viewModel::updateProfileSettings,
                     onUpdateServerSettings = viewModel::updateStreamingServerSettings,
                     onAuthenticateTrakt = viewModel::authenticateTrakt,
+                    traktAuthUrl = viewModel::traktAuthUrl,
                     onLogoutTrakt = viewModel::logoutTrakt,
                     onInstallTraktAddon = viewModel::installTraktAddon,
                     onSetAutoStartOnBoot = viewModel::setAutoStartOnBoot,
@@ -258,6 +266,8 @@ fun StremioMobileApp(viewModel: MainViewModel) {
                     onDownloadAndInstallUpdate = viewModel::downloadAndInstallUpdate,
                     onInstallDownloadedUpdate = viewModel::installDownloadedUpdate,
                     onIgnoreUpdate = viewModel::ignoreUpdate,
+                    isTopLayer = !anyOverlayOpen,
+                    focusContentTrigger = focusContentTrigger,
                 )
                 }
             } else {
@@ -279,7 +289,12 @@ fun StremioMobileApp(viewModel: MainViewModel) {
                     shelves = state.searchShelves,
                     onQueryChange = viewModel::search,
                     onOpenDetails = viewModel::openDetails,
-                    onOpenDiscoverCatalog = viewModel::openDiscoverCatalog,
+                    onOpenDiscoverCatalog = { request, title ->
+                        // Close the search overlay first, otherwise it keeps covering the catalog.
+                        viewModel.clearSearch()
+                        viewModel.openDiscoverCatalog(request, title)
+                        focusContentTrigger++
+                    },
                     onBack = viewModel::clearSearch,
                     modifier = Modifier
                         .fillMaxSize()
@@ -373,9 +388,15 @@ fun StremioMobileApp(viewModel: MainViewModel) {
                     onSelectSeason = viewModel::selectSeason,
                     onSelectProvider = viewModel::selectStreamProvider,
                     onSelectSortCriterion = viewModel::selectStreamSortCriterion,
+                    tvActive = streamsOnTop,
                     modifier = Modifier
                         .fillMaxSize()
-                        .tvFocusTrap(active = streamsOnTop),
+                        // Re-trap focus when the sheet swaps content, so it never falls onto
+                        // the board underneath.
+                        .tvFocusTrap(
+                            active = streamsOnTop,
+                            contentKey = Triple(streamsState.showingEpisodes, streamsState.isLoading, streamsState.isResolving),
+                        ),
                 )
             }
 
@@ -401,23 +422,26 @@ fun StremioMobileApp(viewModel: MainViewModel) {
                                 fontSize = 14.sp
                             )
                             Row(
+                                // One focus stop: the row toggles, the checkbox is display-only.
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { disableWarning = !disableWarning },
+                                    .toggleable(
+                                        value = disableWarning,
+                                        role = Role.Checkbox,
+                                        onValueChange = { disableWarning = it },
+                                    ),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 androidx.compose.material3.Checkbox(
                                     checked = disableWarning,
-                                    onCheckedChange = { disableWarning = it },
+                                    onCheckedChange = null,
                                     colors = androidx.compose.material3.CheckboxDefaults.colors(
                                         checkedColor = AccentPurple,
                                         uncheckedColor = MutedText,
                                         checkmarkColor = Color.White,
                                     ),
-                                    modifier = Modifier
-                                        .tvFocusRing(RoundedCornerShape(6.dp))
-                                        .size(20.dp)
+                                    modifier = Modifier.size(20.dp)
                                 )
                                 Text(
                                     text = "Don't show this warning again",
@@ -453,12 +477,13 @@ fun StremioMobileApp(viewModel: MainViewModel) {
                 )
             }
 
-            if (state.server is StreamingServerState.Failed) {
+            // Back (or a tap outside) only hides the error dialog; "Exit" still closes the app.
+            // A new failure shows it again.
+            var serverErrorDismissed by remember(state.server) { mutableStateOf(false) }
+            if (state.server is StreamingServerState.Failed && !serverErrorDismissed) {
                 val context = LocalContext.current
                 androidx.compose.material3.AlertDialog(
-                    onDismissRequest = {
-                        (context as? Activity)?.finish()
-                    },
+                    onDismissRequest = { serverErrorDismissed = true },
                     title = {
                         Text(
                             text = "Streaming Server Error",
@@ -549,7 +574,9 @@ fun StremioMobileApp(viewModel: MainViewModel) {
                 }
                 is UpdateState.Downloading -> {
                     androidx.compose.material3.AlertDialog(
-                        onDismissRequest = {},
+                        // Back cancels the download.
+                        onDismissRequest = viewModel::cancelUpdateDownload,
+                        properties = androidx.compose.ui.window.DialogProperties(dismissOnClickOutside = false),
                         title = {
                             Text(
                                 text = "Downloading Update...",
@@ -590,7 +617,14 @@ fun StremioMobileApp(viewModel: MainViewModel) {
                                 )
                             }
                         },
-                        confirmButton = {},
+                        confirmButton = {
+                            androidx.compose.material3.TextButton(
+                                modifier = Modifier.tvFocusRing(RoundedCornerShape(999.dp)),
+                                onClick = viewModel::cancelUpdateDownload
+                            ) {
+                                Text(text = "Cancel", color = MutedText)
+                            }
+                        },
                         containerColor = Color(0xFF2A2935),
                         shape = RoundedCornerShape(20.dp),
                     )
@@ -695,6 +729,8 @@ fun StremioMobileApp(viewModel: MainViewModel) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                // TV: focusable so Up/Down scroll the disclosure text.
+                                .tvDpadScroll(scrollState)
                                 .verticalScroll(scrollState),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
@@ -777,6 +813,7 @@ private fun BoardScreen(
     onUpdateProfileSettings: (com.stremio.core.types.profile.Profile.Settings) -> Unit,
     onUpdateServerSettings: (com.stremio.core.models.StreamingServer.Settings) -> Unit,
     onAuthenticateTrakt: (Context) -> Unit,
+    traktAuthUrl: () -> String?,
     onLogoutTrakt: () -> Unit,
     onInstallTraktAddon: () -> Unit,
     onSetAutoStartOnBoot: (Boolean) -> Unit,
@@ -810,6 +847,8 @@ private fun BoardScreen(
     onDownloadAndInstallUpdate: (UpdateInfo) -> Unit,
     onInstallDownloadedUpdate: (File) -> Unit,
     onIgnoreUpdate: (String) -> Unit,
+    isTopLayer: Boolean = true,
+    focusContentTrigger: Int = 0,
 ) {
     var settingsSubScreen by rememberSaveable { mutableStateOf(SettingsSubScreen.Main) }
 
@@ -824,7 +863,12 @@ private fun BoardScreen(
                 (state.selectedSection == MainSection.Discover && state.discoverCatalogRequest != null)
     ) {
         if (state.selectedSection == MainSection.Settings && settingsSubScreen != SettingsSubScreen.Main) {
-            settingsSubScreen = SettingsSubScreen.Main
+            // Same destination as the on-screen back arrow: the Lab is opened from Interface.
+            settingsSubScreen = if (settingsSubScreen == SettingsSubScreen.LiquidGlassLab) {
+                SettingsSubScreen.Interface
+            } else {
+                SettingsSubScreen.Main
+            }
         } else if (state.selectedSection == MainSection.Discover && state.discoverCatalogRequest != null) {
             onCloseDiscoverCatalog()
         }
@@ -873,6 +917,43 @@ private fun BoardScreen(
     // poster grids use more columns to fill the 16:9 screen.
     val isTv = LocalIsTvDevice.current
     val gridColumns = if (isTv) TvGridColumns else 3
+
+    // TV: when the board content is swapped (section change, settings sub-screen, SEE ALL), the
+    // focused element disappears with the old content: move focus to the first element of the
+    // new content. Skipped when the user is on the navigation rail (they picked a section there
+    // and keep browsing the rail) or when an overlay is on top.
+    val contentFocusRequester = remember { FocusRequester() }
+    var contentHasFocus by remember { mutableStateOf(false) }
+    var railHasFocus by remember { mutableStateOf(false) }
+    val currentIsTopLayer by androidx.compose.runtime.rememberUpdatedState(isTopLayer)
+    val boardListState = androidx.compose.foundation.lazy.rememberLazyListState()
+    var handledFocusTrigger by remember { mutableStateOf(focusContentTrigger) }
+    if (isTv) {
+        LaunchedEffect(
+            state.selectedSection,
+            settingsSubScreen,
+            state.isDiscoverSeeAll,
+            state.discoverCatalogRequest,
+            focusContentTrigger,
+        ) {
+            // Explicit request (SEE ALL from search): the rail may hold focus only because the
+            // board's focusRestorer put it back on the rail "Search" item.
+            val explicit = focusContentTrigger != handledFocusTrigger
+            handledFocusTrigger = focusContentTrigger
+            if (!explicit && railHasFocus) return@LaunchedEffect
+            // Let the new content compose and the overlay (e.g. search) close.
+            kotlinx.coroutines.delay(100)
+            var waited = 0
+            while (!currentIsTopLayer && waited < 20) {
+                kotlinx.coroutines.delay(50)
+                waited++
+            }
+            if (!currentIsTopLayer || (!explicit && railHasFocus)) return@LaunchedEffect
+            // Scroll to the top so the first content item is composed.
+            runCatching { boardListState.scrollToItem(0) }
+            contentFocusRequester.requestFocusRetrying { contentHasFocus || !currentIsTopLayer }
+        }
+    }
     CompositionLocalProvider(
         LocalGlobalUiTheme provides globalTheme,
         LocalGlassAlpha provides state.globalGlassAlpha,
@@ -889,11 +970,22 @@ private fun BoardScreen(
             }
 
             LazyColumn(
+                state = boardListState,
                 modifier = Modifier
                     .fillMaxSize()
                     .then(if (contentBackdrop != null) Modifier.layerBackdrop(contentBackdrop) else Modifier)
                     .windowInsetsPadding(WindowInsets.statusBars)
-                    .then(if (isTv) Modifier.padding(start = TvRailWidth, end = 24.dp) else Modifier),
+                    .then(if (isTv) Modifier.padding(start = TvRailWidth, end = 24.dp) else Modifier)
+                    .then(
+                        if (isTv) {
+                            Modifier
+                                .focusRequester(contentFocusRequester)
+                                .onFocusChanged { contentHasFocus = it.hasFocus }
+                                .focusGroup()
+                        } else {
+                            Modifier
+                        }
+                    ),
             contentPadding = if (isTv) {
                 PaddingValues(top = 16.dp, bottom = 48.dp)
             } else {
@@ -904,6 +996,9 @@ private fun BoardScreen(
             item {
                 BoardHeader(
                     onOpenSearch = onOpenSearch,
+                    // TV: the rail already has Search; keeping the header icon out of the focus
+                    // order makes "first element of the content" the real content.
+                    searchFocusable = !isTv,
                 )
             }
             when (state.selectedSection) {
@@ -1109,7 +1204,8 @@ private fun BoardScreen(
                                     onAuthenticateTrakt = onAuthenticateTrakt,
                                     onLogoutTrakt = onLogoutTrakt,
                                     onInstallTraktAddon = onInstallTraktAddon,
-                                    onBack = { settingsSubScreen = SettingsSubScreen.Main }
+                                    onBack = { settingsSubScreen = SettingsSubScreen.Main },
+                                    traktAuthUrl = traktAuthUrl,
                                 )
                             }
                         }
@@ -1229,7 +1325,9 @@ private fun BoardScreen(
                 selectedView = state.selectedSection.toAppView(),
                 onSelect = { onSelectSection(it.toSection()) },
                 onOpenSearch = onOpenSearch,
-                modifier = Modifier.align(Alignment.CenterStart),
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .onFocusChanged { railHasFocus = it.hasFocus },
             )
         } else {
             StremioBottomBar(
@@ -1374,6 +1472,8 @@ fun DropdownFilter(
                     },
                     modifier = Modifier
                         .tvFocusRing()
+                        // TV: open the menu with focus on the current choice.
+                        .then(if (isSelected) Modifier.tvInitialFocus() else Modifier)
                         .background(if (isSelected) AccentPurple.copy(alpha = 0.15f) else Color.Transparent)
                 )
             }
