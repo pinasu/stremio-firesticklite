@@ -1,5 +1,6 @@
 package com.stremio.mobile.presentation.screens
 
+import com.stremio.mobile.BuildConfig
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
@@ -76,25 +77,28 @@ fun AndroidSettingsScreen(
             description = "Warn before streaming movies or TV shows over cellular connections"
         )
 
-        Text(
-            text = "PRIVACY & DIAGNOSTICS",
-            color = MutedText,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(start = 4.dp, top = 8.dp)
-        )
+        // Telemetry is compiled out of this build (TELEMETRY_ENABLED=false): nothing to configure.
+        if (BuildConfig.TELEMETRY_ENABLED) {
+            Text(
+                text = "PRIVACY & DIAGNOSTICS",
+                color = MutedText,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(start = 4.dp, top = 8.dp)
+            )
 
-        SettingsToggleRow(
-            title = "Share Diagnostics & Analytics",
-            checked = isAnalyticsEnabled,
-            onCheckedChange = onSetAnalyticsEnabled,
-            description = "Help improve the app by sharing anonymous crash reports and usage statistics"
-        )
+            SettingsToggleRow(
+                title = "Share Diagnostics & Analytics",
+                checked = isAnalyticsEnabled,
+                onCheckedChange = onSetAnalyticsEnabled,
+                description = "Help improve the app by sharing anonymous crash reports and usage statistics"
+            )
 
-        SettingsClickRow(
-            title = "Privacy & Analytics Disclosure",
-            onClick = onShowAnalyticsDisclosure,
-            description = "Read disclosure about how anonymous crash reports and usage statistics are processed"
-        )
+            SettingsClickRow(
+                title = "Privacy & Analytics Disclosure",
+                onClick = onShowAnalyticsDisclosure,
+                description = "Read disclosure about how anonymous crash reports and usage statistics are processed"
+            )
+        }
     }
 }
