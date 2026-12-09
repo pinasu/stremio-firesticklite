@@ -1,11 +1,16 @@
 package com.stremio.mobile.presentation.screens
 
-import com.stremio.mobile.presentation.tv.tvFocusRing
+import com.stremio.mobile.presentation.tv.LocalIsTvDevice
+import com.stremio.mobile.presentation.tv.tvInitialFocus
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,6 +46,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -77,6 +86,12 @@ fun AuthFlow(
     onClearError: () -> Unit,
 ) {
     var screen by rememberSaveable { mutableStateOf(AuthScreen.Intro) }
+
+    // Back on Log in / Sign up returns to the intro instead of reaching the app-exit handler.
+    BackHandler(enabled = screen != AuthScreen.Intro) {
+        onClearError()
+        screen = AuthScreen.Intro
+    }
 
     when (screen) {
         AuthScreen.Intro -> IntroScreen(
@@ -210,8 +225,14 @@ private fun IntroScreen(
                 lineHeight = 24.sp,
             )
             Spacer(modifier = Modifier.height(34.dp))
-            AuthButton(text = "Sign up", enabled = !isLoading, onClick = onSignupClicked)
             AuthButton(
+                text = "Sign up",
+                enabled = !isLoading,
+                onClick = onSignupClicked,
+                modifier = Modifier.tvInitialFocus(),
+            )
+            // Facebook login needs the Facebook app or a browser: neither exists on Fire TV.
+            if (!LocalIsTvDevice.current) AuthButton(
                 text = if (isLoading) "Connecting..." else "Continue with Facebook",
                 containerColor = Color(0xFF126FFF),
                 enabled = !isLoading,
@@ -274,6 +295,10 @@ private fun LoginScreen(
     var email by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
     val autofillManager = LocalAutofillManager.current
+    val submit = {
+        autofillManager?.commit()
+        onSubmit(email, password)
+    }
 
     AuthFormScaffold(
         title = "Log in",
@@ -286,22 +311,23 @@ private fun LoginScreen(
             value = email,
             onValueChange = { email = it },
             label = "Email",
-            modifier = Modifier.semantics { contentType = ContentType.EmailAddress }
+            modifier = Modifier
+                .tvInitialFocus()
+                .semantics { contentType = ContentType.EmailAddress }
         )
         AuthTextField(
             value = password,
             onValueChange = { password = it },
             label = "Password",
             isPassword = true,
+            imeAction = ImeAction.Done,
+            onDone = { if (!isLoading) submit() },
             modifier = Modifier.semantics { contentType = ContentType.Password }
         )
         AuthButton(
             text = if (isLoading) "Logging in..." else "Log in",
             enabled = !isLoading,
-            onClick = {
-                autofillManager?.commit()
-                onSubmit(email, password)
-            },
+            onClick = submit,
         )
         TextLink(
             text = "Don't have an account? Sign up",
@@ -327,6 +353,18 @@ private fun SignupScreen(
     var localError by rememberSaveable { mutableStateOf<String?>(null) }
 
     val autofillManager = LocalAutofillManager.current
+    val submit = {
+        localError = when {
+            password != passwordConfirm -> "Passwords do not match"
+            !acceptedTerms -> "You must accept the Terms of Service"
+            !acceptedPrivacy -> "You must accept the Privacy Policy"
+            else -> null
+        }
+        if (localError == null) {
+            autofillManager?.commit()
+            onSubmit(email, password, marketing)
+        }
+    }
 
     AuthFormScaffold(
         title = "Sign up",
@@ -339,7 +377,9 @@ private fun SignupScreen(
             value = email,
             onValueChange = { email = it },
             label = "Email",
-            modifier = Modifier.semantics { contentType = ContentType.EmailAddress }
+            modifier = Modifier
+                .tvInitialFocus()
+                .semantics { contentType = ContentType.EmailAddress }
         )
         AuthTextField(
             value = password,
@@ -353,6 +393,8 @@ private fun SignupScreen(
             onValueChange = { passwordConfirm = it },
             label = "Confirm password",
             isPassword = true,
+            // The checkboxes below still need to be ticked: Done just closes the keyboard.
+            imeAction = ImeAction.Done,
             modifier = Modifier.semantics { contentType = ContentType.NewPassword }
         )
         AuthCheckRow(
@@ -373,18 +415,7 @@ private fun SignupScreen(
         AuthButton(
             text = if (isLoading) "Creating account..." else "Sign up",
             enabled = !isLoading,
-            onClick = {
-                localError = when {
-                    password != passwordConfirm -> "Passwords do not match"
-                    !acceptedTerms -> "You must accept the Terms of Service"
-                    !acceptedPrivacy -> "You must accept the Privacy Policy"
-                    else -> null
-                }
-                if (localError == null) {
-                    autofillManager?.commit()
-                    onSubmit(email, password, marketing)
-                }
-            },
+            onClick = submit,
         )
         TextLink(
             text = "Already have an account? Log in",
@@ -461,13 +492,23 @@ private fun AuthTextField(
     label: String,
     isPassword: Boolean = false,
     modifier: Modifier = Modifier,
+    imeAction: ImeAction = ImeAction.Next,
+    onDone: (() -> Unit)? = null,
 ) {
+    val focusManager = LocalFocusManager.current
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
         modifier = modifier.fillMaxWidth(),
         label = { Text(label) },
         singleLine = true,
+        keyboardOptions = KeyboardOptions(imeAction = imeAction),
+        keyboardActions = KeyboardActions(
+            onNext = { focusManager.moveFocus(FocusDirection.Down) },
+            onDone = {
+                if (onDone != null) onDone() else focusManager.moveFocus(FocusDirection.Down)
+            },
+        ),
         visualTransformation = if (isPassword) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
         shape = RoundedCornerShape(12.dp),
         colors = OutlinedTextFieldDefaults.colors(
@@ -488,16 +529,16 @@ private fun AuthCheckRow(
     text: String,
     onCheckedChange: (Boolean) -> Unit,
 ) {
+    // One focus stop per row: the whole row toggles, the checkbox itself is not focusable.
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) },
+            .toggleable(value = checked, role = Role.Checkbox, onValueChange = onCheckedChange),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Checkbox(
             checked = checked,
-            onCheckedChange = onCheckedChange,
-            modifier = Modifier.tvFocusRing(RoundedCornerShape(8.dp)),
+            onCheckedChange = null,
             colors = CheckboxDefaults.colors(
                 checkedColor = AccentPurple,
                 uncheckedColor = MutedText,
@@ -517,13 +558,14 @@ fun AuthButton(
     text: String,
     containerColor: Color = AccentPurple,
     enabled: Boolean = true,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     ThemedButton(
         text = text,
         onClick = onClick,
         enabled = enabled,
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .height(58.dp),
         containerColor = containerColor,
