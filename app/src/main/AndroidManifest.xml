@@ -45,6 +45,18 @@
             android:name="google_analytics_default_allow_ad_personalization_signals"
             android:value="false" />
 
+        <!-- Telemetry is OFF unless the build sets -PTELEMETRY_ENABLED=true (see app/build.gradle.kts).
+             The *_deactivated flags cannot be re-enabled at runtime by the app. -->
+        <meta-data
+            android:name="firebase_analytics_collection_deactivated"
+            android:value="${telemetryDisabled}" />
+        <meta-data
+            android:name="firebase_performance_collection_deactivated"
+            android:value="${telemetryDisabled}" />
+        <meta-data
+            android:name="firebase_crashlytics_collection_enabled"
+            android:value="${telemetryEnabled}" />
+
         <!-- Disable Facebook Advertiser ID collection and auto event logging -->
         <meta-data
             android:name="com.facebook.sdk.AutoLogAppEventsEnabled"

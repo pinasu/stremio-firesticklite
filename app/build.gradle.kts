@@ -51,6 +51,9 @@ val posthogHost = (localProperties.getProperty("posthog.host") ?: System.getenv(
 // GitHub "owner/repo" used by the in-app updater. Forks (such as the Fire TV build) can point it
 // at their own releases with -PUPDATE_REPOSITORY=owner/repo or the UPDATE_REPOSITORY env var.
 val updateRepository = (stringPropertyOrEnv("UPDATE_REPOSITORY") ?: "perpetus/stremio-android").trim()
+// Telemetry (Firebase Analytics/Performance/Crashlytics, PostHog) is OFF by default for the Fire TV
+// build. -PTELEMETRY_ENABLED=true (or the env var) turns it back on.
+val telemetryEnabled = stringPropertyOrEnv("TELEMETRY_ENABLED")?.toBooleanStrictOrNull() ?: false
 
 android {
     namespace = "com.stremio.mobile"
@@ -76,6 +79,9 @@ android {
         buildConfigField("String", "POSTHOG_API_KEY", "\"$posthogApiKey\"")
         buildConfigField("String", "POSTHOG_HOST", "\"$posthogHost\"")
         buildConfigField("String", "UPDATE_REPOSITORY", "\"$updateRepository\"")
+        buildConfigField("boolean", "TELEMETRY_ENABLED", telemetryEnabled.toString())
+        manifestPlaceholders["telemetryEnabled"] = telemetryEnabled.toString()
+        manifestPlaceholders["telemetryDisabled"] = (!telemetryEnabled).toString()
     }
 
     splits {

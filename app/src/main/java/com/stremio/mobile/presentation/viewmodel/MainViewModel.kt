@@ -631,7 +631,7 @@ class MainViewModel(
         }
         
         com.google.firebase.crashlytics.FirebaseCrashlytics.getInstance()
-            .setCrashlyticsCollectionEnabled(enabled)
+            .setCrashlyticsCollectionEnabled(enabled && com.stremio.mobile.BuildConfig.TELEMETRY_ENABLED)
     }
 
     fun setAutoUpdateEnabled(enabled: Boolean) {

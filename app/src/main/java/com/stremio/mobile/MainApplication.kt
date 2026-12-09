@@ -59,18 +59,24 @@ class MainApplication : Application(), SingletonImageLoader.Factory {
 
     override fun onCreate() {
         super.onCreate()
-        Timber.plant(Timber.DebugTree())
-        Timber.plant(CrashlyticsTree())
+        if (BuildConfig.DEBUG) {
+            Timber.plant(Timber.DebugTree())
+        }
+        if (BuildConfig.TELEMETRY_ENABLED) {
+            Timber.plant(CrashlyticsTree())
+        }
         try {
             android.system.Os.setenv("TMPDIR", cacheDir.absolutePath, true)
         } catch (e: Exception) {
             Timber.e(e, "Failed to set TMPDIR environment variable")
         }
         container = AppContainer(this)
-        val analyticsEnabled = container.authRepository.isAnalyticsEnabled()
+        // Telemetry is compiled out of the Fire TV build (TELEMETRY_ENABLED=false): Crashlytics stays
+        // disabled whatever the stored preference says and PostHog is never initialized.
+        val analyticsEnabled = BuildConfig.TELEMETRY_ENABLED && container.authRepository.isAnalyticsEnabled()
         FirebaseCrashlytics.getInstance().setCrashlyticsCollectionEnabled(analyticsEnabled)
 
-        if (BuildConfig.POSTHOG_API_KEY.isNotEmpty()) {
+        if (BuildConfig.TELEMETRY_ENABLED && BuildConfig.POSTHOG_API_KEY.isNotEmpty()) {
             val posthogConfig = PostHogAndroidConfig(
                 apiKey = BuildConfig.POSTHOG_API_KEY,
                 host = BuildConfig.POSTHOG_HOST
