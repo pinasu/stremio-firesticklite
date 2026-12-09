@@ -132,10 +132,10 @@ Install debug build on a connected Android device or emulator:
 .\gradlew :app:installDebug
 ```
 
-Release build:
+Release build (the `:mpv-android-lib` module is no longer part of the build: this fork uses ExoPlayer only, see `FIRE_TV.md`):
 
 ```powershell
-.\gradlew :mpv-android-lib:assembleRelease :app:assembleRelease
+.\gradlew :app:assembleRelease
 ```
 
 Release builds produce ABI-specific APKs plus one universal APK:
@@ -243,7 +243,7 @@ The MPV rebuild script is intended for Linux/macOS environments. stream-server n
 .\gradlew :app:assembleDebug
 
 # Release APK
-.\gradlew :mpv-android-lib:assembleRelease :app:assembleRelease
+.\gradlew :app:assembleRelease
 
 # Verify release APK metadata contains all ABI split outputs plus universal
 python .github/scripts/verify-apk-outputs.py app/build/outputs/apk/release armeabi-v7a arm64-v8a x86 x86_64 universal

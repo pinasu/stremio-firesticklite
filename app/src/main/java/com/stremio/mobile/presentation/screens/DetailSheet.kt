@@ -50,6 +50,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -117,7 +118,12 @@ fun DetailSheet(
                 .background(CardFallback),
         ) {
             AsyncImage(
-                model = details.item.background ?: details.item.poster,
+                // Explicit size: decoding the original backdrop (often 1920x1080+) wastes ~8 MB of
+                // RAM per image on the Fire TV Stick Lite.
+                model = coil3.request.ImageRequest.Builder(LocalContext.current)
+                    .data(details.item.background ?: details.item.poster)
+                    .size(1280, 720)
+                    .build(),
                 contentDescription = details.item.name,
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop,

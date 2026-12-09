@@ -68,6 +68,8 @@ fun FeaturedHeroPager(
     items: List<CatalogItem>,
     onClick: (CatalogItem) -> Unit,
     modifier: Modifier = Modifier,
+    // False while the board is hidden (e.g. under the player): the pages stop auto-advancing.
+    autoAdvance: Boolean = true,
 ) {
     if (items.isEmpty()) return
     if (items.size == 1) {
@@ -86,7 +88,8 @@ fun FeaturedHeroPager(
     val currentCardFocus = remember { FocusRequester() }
     var currentCardFocused by remember { mutableStateOf(false) }
 
-    LaunchedEffect(key1 = items) {
+    LaunchedEffect(items, autoAdvance) {
+        if (!autoAdvance) return@LaunchedEffect
         while (true) {
             kotlinx.coroutines.delay(5000)
             if (!pagerState.isScrollInProgress && !heroHasFocus) {

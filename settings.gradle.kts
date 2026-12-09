@@ -16,6 +16,5 @@ dependencyResolutionManagement {
 
 rootProject.name = "StremioMobile"
 include(":app")
-include(":mpv-android-lib")
-project(":mpv-android-lib").projectDir = file("third_party/mpv-android-lib/app")
+// third_party/mpv-android-lib is not built: the Fire TV build uses ExoPlayer only.
 includeBuild("streamio-core-kotlin/stremio-core-kotlin")

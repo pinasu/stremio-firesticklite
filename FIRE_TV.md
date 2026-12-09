@@ -21,7 +21,9 @@ qualunque dispositivo senza touchscreen).
 | `PosterComponents.kt`, `FeaturedHero.kt` | Poster ingranditi dell'8% quando hanno il focus; il carosello in evidenza non scorre da solo mentre ha il focus. |
 | `DetailSheet.kt`, `SettingsPanel.kt`, `AuthFlow.kt` | Anello di focus sugli elementi che non usano l'indicazione standard. |
 | `UpdateRepository.kt`, `app/build.gradle.kts` | Repository degli aggiornamenti in-app configurabile (`-PUPDATE_REPOSITORY=utente/repo`), così una build Fire TV non propone di installare la versione upstream per telefoni. `-PTARGET_ABIS=armeabi-v7a` limita la build a una sola architettura. |
-| `.gitignore` | Le librerie native precompilate (core Stremio, MPV) non sono più escluse dal repository. |
+| `.gitignore` | Le librerie native precompilate (core Stremio) non sono più escluse dal repository. |
+| `app/build.gradle.kts`, `settings.gradle.kts`, `player/` | Solo ExoPlayer: il modulo MPV (`third_party/mpv-android-lib`) non è più una dipendenza né un modulo della build e le sue librerie (`libmpv`, `libplayer`, FFmpeg `libav*`/`libsw*`, ~25 MB) sono escluse dal packaging. Nessun `System.loadLibrary` di MPV: un profilo con player "mpv" usa comunque ExoPlayer. Nelle impostazioni del player non compaiono più "Internal Player" e "ASS subtitles styling" (solo MPV). |
+| `MainApplication.kt`, `ExoStreamPlayer.kt`, `MainViewModel.kt` e altri | Ottimizzazioni per 1 GB di RAM: vedi "Memoria e spazio su disco" più sotto. |
 | `.github/workflows/firetv-apk.yml` (nuovo) | Workflow GitHub Actions che compila l'APK per Fire TV con lo streaming server nativo incluso. |
 
 ### Comandi del telecomando
@@ -71,6 +73,7 @@ max 1080p, niente HDR/AV1, niente touch né vibrazione); su telefono non cambia 
 | Frame Rate Matching | Disattivato una sola volta al primo avvio. Se attivato cambia solo la frequenza di aggiornamento, mai la risoluzione ("Frame Rate & Resolution" vale come "Frame Rate Only"), e solo verso un multiplo intero dei fps del video (mai p.es. 23,976 → 50 Hz). All'uscita dal player torna la modalità di sistema. |
 | Play in Background | Nascosta: su TV il player va sempre in pausa quando l'app passa in background. |
 | Hardware Decoding | Nascosta e sempre attiva. |
+| Internal Player, ASS subtitles styling | Rimosse (su TV e telefono): la build usa solo ExoPlayer, MPV non è incluso. |
 | Preferred Video Quality | Default 1080p, senza l'opzione 4K. |
 | Audio Passthrough | Con il passthrough attivo si usano le capacità reali dell'uscita HDMI, così AC3/E-AC3 5.1 arriva intatto al ricevitore. |
 | Stile UI / Liquid Glass | Stile classico e effetti statici forzati (il blur non è supportato su API 28); nascoste Global UI Style, Player UI Style, Glass Effects, Glass Transparency, Adaptive Glass Contrast e Liquid Glass Lab. |
@@ -89,11 +92,11 @@ Il Fire TV Stick Lite usa Fire OS 7 (Android 9) a 32 bit: serve l'APK **armeabi-
 l'unico che il workflow Fire TV produce.
 
 > **Importante: le librerie native devono essere nel repository.** L'app non parte (si apre e si
-> chiude subito) se nell'APK mancano `libstremio_core_kotlin.so` e le librerie MPV. Si trovano in
-> `streamio-core-kotlin/stremio-core-kotlin/src/androidMain/jniLibs/` e in
-> `third_party/mpv-android-lib/app/src/main/jniLibs/`. Il `.gitignore` originale escludeva tutte
-> le cartelle `jniLibs`: quello incluso qui è corretto, e il workflow ora si ferma con un errore
-> chiaro se una libreria manca dal repository o dall'APK finale.
+> chiude subito) se nell'APK manca `libstremio_core_kotlin.so`. Si trova in
+> `streamio-core-kotlin/stremio-core-kotlin/src/androidMain/jniLibs/`. Il `.gitignore` originale
+> escludeva tutte le cartelle `jniLibs`: quello incluso qui è corretto, e il workflow ora si ferma
+> con un errore chiaro se una libreria manca dal repository o dall'APK finale (o se nell'APK
+> finisce per errore una libreria MPV/FFmpeg).
 
 ### Opzione A (consigliata): GitHub Actions, nessun SDK da installare
 
@@ -140,7 +143,7 @@ Requisiti: JDK 21, Android Studio aggiornato con Android SDK 37 e NDK `29.0.1384
 
 ```bash
 cd stremio-android
-./gradlew :mpv-android-lib:assembleRelease :app:assembleRelease      # Windows: gradlew.bat ...
+./gradlew :app:assembleRelease      # Windows: gradlew.bat ...
 ```
 
 Senza chiave di firma Gradle produce APK *unsigned*, che Fire TV non installa. Firma con le
@@ -151,7 +154,7 @@ export ANDROID_KEYSTORE_FILE=/percorso/firetv.jks
 export ANDROID_KEYSTORE_PASSWORD=...
 export ANDROID_KEY_ALIAS=firetv
 export ANDROID_KEY_PASSWORD=...
-./gradlew :mpv-android-lib:assembleRelease :app:assembleRelease
+./gradlew :app:assembleRelease
 ```
 
 L'APK è in `app/build/outputs/apk/release/` (file con `armeabi-v7a` nel nome). Per generare solo
@@ -188,11 +191,10 @@ di installare.
 
 ## Note per il Fire TV Stick Lite
 
-- Lascia lo stile **Classic** (Impostazioni → Interface): gli effetti "Liquid Glass" su Fire OS 7
-  (Android 9) ricadono comunque su una versione semplificata, ma Classic è il più leggero per
-  1 GB di RAM.
-- Il player predefinito ExoPlayer usa la decodifica hardware ed è la scelta migliore; MPV resta
-  disponibile nelle impostazioni del player.
+- Su TV lo stile è sempre **Classic** con effetti statici (vedi "Impostazioni su Fire TV"): su
+  Fire OS 7 (Android 9) il blur "Liquid Glass" non esiste e Classic è il più leggero per 1 GB di RAM.
+- Il player è solo **ExoPlayer** (decodifica hardware). MPV è stato rimosso da questa build:
+  pesava ~25 MB nell'APK e molta RAM in riproduzione.
 - Su TV il login con Facebook è nascosto (richiede app/browser). Autenticazione Trakt,
   "Configure" degli addon e i link delle impostazioni mostrano l'indirizzo in un dialog, da
   aprire sul telefono o sul computer (con "Open on this device" si può provare comunque, se è
@@ -202,6 +204,30 @@ di installare.
   pulsante Mute del player (il volume è della TV) e le icone apri/copia URL dei sottotitoli.
 - La disinstallazione di un addon chiede conferma (il focus parte su "Cancel").
 - Il campo di ricerca apre la tastiera a schermo di Fire TV; ↑/↓ escono dal campo.
+
+## Memoria e spazio su disco
+
+Il Fire TV Stick Lite ha 1 GB di RAM (400–500 MB liberi per le app) e ~8 GB di spazio:
+
+- **APK**: senza MPV/FFmpeg l'APK scende di circa 25 MB (le librerie native rimaste sono
+  `libstremio_core_kotlin.so`, `libstream_server.so` e `libc++_shared.so`).
+- **Buffer di ExoPlayer**: al massimo 40 MB in memoria (15–30 s di video; 2,5 s per partire,
+  5 s dopo un rebuffering). La dimensione ha la precedenza sul tempo, così uno stream ad alto
+  bitrate non fa crescere la memoria.
+- **Immagini (Coil)**: cache in memoria al 15% della memoria dell'app, formato RGB_565 per le
+  immagini opache, cache su disco di 80 MB (prima 250 MB). Lo sfondo del dettaglio viene
+  decodificato al massimo a 1280×720 e quello del carosello a 800×460, non alla dimensione
+  originale. Quando il sistema è a corto di memoria o l'app va in background
+  (`onTrimMemory`) la cache in memoria delle immagini viene svuotata.
+- **Sotto il player**: la board resta in memoria (posizione di scorrimento e focus tornano come
+  prima alla chiusura) ma non viene disegnata, e il carosello in evidenza smette di scorrere.
+- **Liquid Glass**: i livelli di backdrop vengono creati solo da Android 12 (API 31), dove esiste
+  il blur; su Fire OS 7 non occupano memoria.
+- **Streaming server**: il servizio non è più "sticky". Se l'app resta in background per 5 minuti
+  senza player aperto né stream in caricamento, il server si ferma e libera memoria; riparte da
+  solo quando l'app torna in primo piano o quando si apre uno stream.
+- **Statistiche torrent**: lette ogni 2 s solo con il pannello statistiche aperto e l'app in
+  primo piano; in pausa viene letta una sola istantanea.
 
 ## Aggiornamenti in-app, telemetria e sicurezza
 
