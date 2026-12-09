@@ -177,9 +177,7 @@ jobs:
           for lib in \
             "app/src/main/jniLibs/${TARGET_ABI}/libstream_server.so" \
             "app/src/main/jniLibs/${TARGET_ABI}/libc++_shared.so" \
-            "streamio-core-kotlin/stremio-core-kotlin/src/androidMain/jniLibs/${TARGET_ABI}/libstremio_core_kotlin.so" \
-            "third_party/mpv-android-lib/app/src/main/jniLibs/${TARGET_ABI}/libmpv.so" \
-            "third_party/mpv-android-lib/app/src/main/jniLibs/${TARGET_ABI}/libplayer.so"; do
+            "streamio-core-kotlin/stremio-core-kotlin/src/androidMain/jniLibs/${TARGET_ABI}/libstremio_core_kotlin.so"; do
             if [[ -f "${lib}" ]]; then
               echo "ok       ${lib}"
             else
@@ -267,7 +265,6 @@ jobs:
       - name: Build release APK
         run: >
           ./gradlew
-          :mpv-android-lib:assembleRelease
           :app:assembleRelease
           --warning-mode all
           -PVERSION_CODE=${VERSION_CODE}
@@ -291,7 +288,7 @@ jobs:
           # Make sure every native library the app needs at startup is inside the APK.
           contents="$(unzip -Z1 "dist/${apk_name}")"
           missing=0
-          for lib in libstremio_core_kotlin.so libstream_server.so libc++_shared.so libmpv.so libplayer.so; do
+          for lib in libstremio_core_kotlin.so libstream_server.so libc++_shared.so; do
             if grep -qx "lib/${TARGET_ABI}/${lib}" <<< "${contents}"; then
               echo "ok       lib/${TARGET_ABI}/${lib}"
             else
@@ -300,6 +297,14 @@ jobs:
             fi
           done
           [[ "${missing}" -eq 0 ]]
+
+          # The Fire TV build uses ExoPlayer only: MPV/FFmpeg libraries (~25 MB) must not ship.
+          unexpected="$(grep -E "^lib/[^/]+/lib(mpv|player|av[a-z]+|sw[a-z]+)\.so$" <<< "${contents}" || true)"
+          if [[ -n "${unexpected}" ]]; then
+            echo "::error::MPV/FFmpeg libraries found in the APK: ${unexpected//$'\n'/ }"
+            exit 1
+          fi
+          echo "ok       no MPV/FFmpeg libraries in the APK"
 
           # Every native library must be stripped (no debug sections) to keep the APK small.
           libs_dir="$(mktemp -d)"

@@ -72,6 +72,23 @@ android {
             excludes.add("google/protobuf/**")
             excludes.add("META-INF/gradle/incremental.annotation.processors")
         }
+        // Fire TV build: ExoPlayer only. The MPV module is no longer a dependency; these excludes
+        // make sure no MPV/FFmpeg library (~25 MB) can reach the APK through another path.
+        jniLibs {
+            excludes.addAll(
+                listOf(
+                    "**/libmpv.so",
+                    "**/libplayer.so",
+                    "**/libavcodec.so",
+                    "**/libavdevice.so",
+                    "**/libavfilter.so",
+                    "**/libavformat.so",
+                    "**/libavutil.so",
+                    "**/libswresample.so",
+                    "**/libswscale.so",
+                ),
+            )
+        }
     }
 
     defaultConfig {
@@ -174,7 +191,6 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:1.10.1")
     implementation("androidx.media3:media3-ui:1.10.1")
     implementation("androidx.media3:media3-session:1.10.1")
-    implementation(project(":mpv-android-lib"))
 
     implementation("io.github.kyant0:backdrop:2.0.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")

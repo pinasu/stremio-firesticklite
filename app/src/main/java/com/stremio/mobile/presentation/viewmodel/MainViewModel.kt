@@ -1411,7 +1411,8 @@ class MainViewModel(
         subtitleObserverJob?.cancel()
         streams.value = streams.value.copy(isResolving = true, error = null)
         playJob = viewModelScope.launch {
-            val engine = PlayerEngine.fromProfileValue(profileSettings.value?.playerType)
+            // Fire TV build: ExoPlayer only (MPV is not shipped), whatever the profile says.
+            val engine = PlayerEngine.EXO
             if (streamRequiresLocalServer(option)) {
                 runCatching { startServerInternal() }
                     .onFailure { error ->

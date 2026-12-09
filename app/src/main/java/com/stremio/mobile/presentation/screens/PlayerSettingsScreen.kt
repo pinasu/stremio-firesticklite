@@ -13,7 +13,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.stremio.mobile.core.theme.MutedText
 import com.stremio.mobile.player.LanguageCatalog
-import com.stremio.mobile.player.PlayerEngine
 
 @Composable
 fun PlayerSettingsScreen(
@@ -69,24 +68,13 @@ fun PlayerSettingsScreen(
                 30000L to "30 seconds"
             )
 
-            val playerEngines = listOf(
-                PlayerEngine.EXO.profileValue to "ExoPlayer",
-                PlayerEngine.MPV.profileValue to "MPV",
-            )
-
             val playerUiStyles = listOf(
                 "global" to "Follow Global Theme",
                 "classic" to "Classic",
                 "modern" to "Modern (Liquid Glass)",
             )
 
-            SettingsDropdownRow(
-                title = "Internal Player",
-                selectedValue = PlayerEngine.fromProfileValue(settings.playerType).profileValue,
-                options = playerEngines,
-                onSelect = { onUpdateSettings(settings.copy(playerType = it)) },
-                description = "Applies to the next stream."
-            )
+            // No "Internal Player" choice: the Fire TV build ships ExoPlayer only (no MPV).
 
             SettingsDropdownRow(
                 title = "Player UI Style",
@@ -146,12 +134,7 @@ fun PlayerSettingsScreen(
                 onSelect = { onUpdateSettings(settings.copy(subtitlesOutlineColor = it)) }
             )
 
-            SettingsToggleRow(
-                title = "ASS subtitles styling",
-                checked = settings.assSubtitlesStyling,
-                onCheckedChange = { onUpdateSettings(settings.copy(assSubtitlesStyling = it)) },
-                description = "Use subtitle-provided ASS styling when available"
-            )
+            // "ASS subtitles styling" is MPV-only (ExoPlayer ignores it): hidden in the Fire TV build.
 
             Text(
                 text = "AUDIO",

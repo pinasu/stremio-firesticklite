@@ -27,6 +27,7 @@ data class ExternalSubtitle(
 
 enum class PlayerEngine(val profileValue: String) {
     EXO("exo"),
+    // Legacy profile value only: MPV is not shipped in the Fire TV build and maps to ExoPlayer.
     MPV("mpv");
 
     companion object {
