@@ -59,21 +59,15 @@ class ExoStreamPlayer(
             ): androidx.media3.exoplayer.audio.AudioSink {
                 val audioPassthrough = settings?.audioPassthrough ?: false
                 val surroundSound = settings?.surroundSound ?: false
-                val audioCapabilities = if (!audioPassthrough || !surroundSound) {
-                    val encodings = if (audioPassthrough) {
-                        intArrayOf(
-                            android.media.AudioFormat.ENCODING_PCM_16BIT,
-                            android.media.AudioFormat.ENCODING_AC3,
-                            android.media.AudioFormat.ENCODING_E_AC3,
-                            android.media.AudioFormat.ENCODING_DTS,
-                            android.media.AudioFormat.ENCODING_DTS_HD
-                        )
-                    } else {
-                        intArrayOf(android.media.AudioFormat.ENCODING_PCM_16BIT)
-                    }
+                val audioCapabilities = if (!audioPassthrough) {
                     val maxChannels = if (surroundSound) 8 else 2
-                    androidx.media3.exoplayer.audio.AudioCapabilities(encodings, maxChannels)
+                    androidx.media3.exoplayer.audio.AudioCapabilities(
+                        intArrayOf(android.media.AudioFormat.ENCODING_PCM_16BIT),
+                        maxChannels
+                    )
                 } else {
+                    // Passthrough: use what the HDMI sink really supports (encodings + channel
+                    // count), so AC3/E-AC3 5.1 reaches the receiver instead of being capped at 2ch.
                     androidx.media3.exoplayer.audio.AudioCapabilities.getCapabilities(context)
                 }
                 return androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
