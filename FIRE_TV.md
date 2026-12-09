@@ -73,6 +73,7 @@ max 1080p, niente HDR/AV1, niente touch né vibrazione); su telefono non cambia 
 | Frame Rate Matching | Disattivato una sola volta al primo avvio. Se attivato cambia solo la frequenza di aggiornamento, mai la risoluzione ("Frame Rate & Resolution" vale come "Frame Rate Only"), e solo verso un multiplo intero dei fps del video (mai p.es. 23,976 → 50 Hz). All'uscita dal player torna la modalità di sistema. |
 | Play in Background | Nascosta: su TV il player va sempre in pausa quando l'app passa in background. |
 | Hardware Decoding | Nascosta e sempre attiva. |
+| Internal Player, ASS subtitles styling | Rimosse (su TV e telefono): la build usa solo ExoPlayer, MPV non è incluso. |
 | Preferred Video Quality | Default 1080p, senza l'opzione 4K. |
 | Audio Passthrough | Con il passthrough attivo si usano le capacità reali dell'uscita HDMI, così AC3/E-AC3 5.1 arriva intatto al ricevitore. |
 | Stile UI / Liquid Glass | Stile classico e effetti statici forzati (il blur non è supportato su API 28); nascoste Global UI Style, Player UI Style, Glass Effects, Glass Transparency, Adaptive Glass Contrast e Liquid Glass Lab. |
@@ -190,9 +191,8 @@ di installare.
 
 ## Note per il Fire TV Stick Lite
 
-- Lascia lo stile **Classic** (Impostazioni → Interface): gli effetti "Liquid Glass" su Fire OS 7
-  (Android 9) ricadono comunque su una versione semplificata, ma Classic è il più leggero per
-  1 GB di RAM.
+- Su TV lo stile è sempre **Classic** con effetti statici (vedi "Impostazioni su Fire TV"): su
+  Fire OS 7 (Android 9) il blur "Liquid Glass" non esiste e Classic è il più leggero per 1 GB di RAM.
 - Il player è solo **ExoPlayer** (decodifica hardware). MPV è stato rimosso da questa build:
   pesava ~25 MB nell'APK e molta RAM in riproduzione.
 - Su TV il login con Facebook è nascosto (richiede app/browser). Autenticazione Trakt,
