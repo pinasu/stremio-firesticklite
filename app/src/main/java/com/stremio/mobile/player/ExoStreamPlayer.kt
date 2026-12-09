@@ -50,7 +50,9 @@ class ExoStreamPlayer(
         val mediaSourceFactory = DefaultMediaSourceFactory(appContext)
             .setDataSourceFactory(dataSourceFactory)
 
-        val hardwareDecoding = settings?.hardwareDecoding ?: true
+        // TV: always hardware decoding (the MT8695 can't software-decode HD/HEVC in real time).
+        val hardwareDecoding = (settings?.hardwareDecoding ?: true) ||
+            com.stremio.mobile.presentation.tv.TvDevice.isTv(appContext)
         val renderersFactory = object : DefaultRenderersFactory(appContext) {
             override fun buildAudioSink(
                 context: Context,

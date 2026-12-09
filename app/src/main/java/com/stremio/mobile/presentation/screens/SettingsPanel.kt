@@ -1,6 +1,8 @@
 package com.stremio.mobile.presentation.screens
 
 import com.stremio.mobile.presentation.tv.tvFocusRing
+import com.stremio.mobile.presentation.tv.LocalIsTvDevice
+import com.stremio.mobile.BuildConfig
 import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -154,12 +156,16 @@ fun SettingsPanel(
                 description = "Configure connections, cache, and peer limits",
                 onClick = { onNavigateTo(SettingsSubScreen.Streaming) }
             )
-            SettingsMenuRow(
-                icon = Icons.Outlined.Android,
-                title = "Android Settings",
-                description = "Auto-start on boot, WakeLock, and foreground service",
-                onClick = { onNavigateTo(SettingsSubScreen.Android) }
-            )
+            // TV: every Android setting is hidden there (and telemetry is compiled out), so the
+            // screen would be empty.
+            if (!LocalIsTvDevice.current || BuildConfig.TELEMETRY_ENABLED) {
+                SettingsMenuRow(
+                    icon = Icons.Outlined.Android,
+                    title = "Android Settings",
+                    description = "Auto-start on boot, WakeLock, and foreground service",
+                    onClick = { onNavigateTo(SettingsSubScreen.Android) }
+                )
+            }
 
             SettingsMenuRow(
                 icon = Icons.Outlined.Info,
@@ -327,10 +333,12 @@ fun <T> SettingsDropdownRow(
     selectedValue: T,
     options: List<Pair<T, String>>,
     onSelect: (T) -> Unit,
-    description: String? = null
+    description: String? = null,
+    // Label for a current value that is not one of [options] (e.g. a core/server default).
+    fallbackLabel: (T) -> String = { it?.toString() ?: "Default" },
 ) {
     var expanded by remember { mutableStateOf(false) }
-    val selectedLabel = options.find { it.first == selectedValue }?.second ?: selectedValue.toString()
+    val selectedLabel = options.find { it.first == selectedValue }?.second ?: fallbackLabel(selectedValue)
     val triggerHaptic = rememberGlobalHapticFeedback()
 
     ThemedCard(
