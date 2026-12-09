@@ -7,6 +7,9 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
@@ -121,12 +124,21 @@ fun ExternalLinkDialog(
                     color = MutedText,
                     fontSize = 14.sp,
                 )
-                Text(
-                    text = url,
-                    color = Color.White,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
+                // Long URLs (e.g. configured addons) scroll; on TV with Up/Down.
+                val urlScroll = rememberScrollState()
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 180.dp)
+                        .tvDpadScroll(urlScroll)
+                        .verticalScroll(urlScroll),
+                ) {
+                    Text(
+                        text = url,
+                        color = Color.White,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
             }
         },
         confirmButton = {

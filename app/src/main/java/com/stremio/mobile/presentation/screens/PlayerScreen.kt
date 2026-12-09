@@ -286,7 +286,7 @@ fun PlayerScreen(
     var showStatsPanel by remember { mutableStateOf(false) }
     var torrentStats by remember { mutableStateOf<JSONObject?>(null) }
     // Back closes the stats panel first (registered after the main handler, so it wins).
-    BackHandler(enabled = showStatsPanel) { showStatsPanel = false }
+    BackHandler(enabled = showStatsPanel && torrentStats != null) { showStatsPanel = false }
 
     // TV: the "More" menu and the player dialogs are separate windows, so remote key presses
     // there never reach handleTvKey: keep the controls up while any of them is open instead of
@@ -1141,13 +1141,13 @@ fun PlayerScreen(
                     video = nextVideo,
                     onPlayNext = onPlayNext,
                     onDismiss = onDismissNextVideoPopup,
-                    playButtonModifier = if (isTv) {
-                        Modifier
-                            .focusRequester(tvPopupFocus)
-                            .onFocusChanged { tvPopupFocused = it.hasFocus }
+                    // Focus tracked on the whole popup, so Back also works from the X button.
+                    modifier = if (isTv) {
+                        Modifier.onFocusChanged { tvPopupFocused = it.hasFocus }
                     } else {
                         Modifier
                     },
+                    playButtonModifier = if (isTv) Modifier.focusRequester(tvPopupFocus) else Modifier,
                 )
             }
         }
@@ -1245,9 +1245,10 @@ fun NextEpisodePopup(
     onPlayNext: () -> Unit,
     onDismiss: () -> Unit,
     playButtonModifier: Modifier = Modifier,
+    modifier: Modifier = Modifier,
 ) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .width(300.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(Color(0xF2141422))

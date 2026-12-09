@@ -151,7 +151,10 @@ private fun IntroScreen(
     onSignupClicked: () -> Unit,
 ) {
     val context = LocalContext.current
-    DisposableEffect(onFacebookLogin, onFacebookLoginError) {
+    val isTv = LocalIsTvDevice.current
+    DisposableEffect(onFacebookLogin, onFacebookLoginError, isTv) {
+        // Facebook login is hidden on TV: don't register its callback there.
+        if (isTv) return@DisposableEffect onDispose { }
         val callback = object : FacebookCallback<LoginResult> {
             override fun onSuccess(result: LoginResult) {
                 val token = result.accessToken.token

@@ -113,6 +113,8 @@ fun FeaturedHeroPager(
                         }
                         scope.launch {
                             pagerState.animateScrollToPage(target)
+                            // The flag may still describe the previous (now off-screen) card.
+                            currentCardFocused = false
                             currentCardFocus.requestFocusRetrying { currentCardFocused }
                         }
                         true

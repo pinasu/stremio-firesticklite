@@ -89,6 +89,7 @@ import com.stremio.mobile.presentation.components.LocalGlassLegibility
 import com.stremio.mobile.presentation.components.StaticGlassCard
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import com.stremio.mobile.presentation.tv.LocalIsTvDevice
 import com.stremio.mobile.presentation.tv.tvFocusRing
 import com.stremio.mobile.presentation.tv.tvSliderKeys
@@ -818,6 +819,8 @@ private fun PlayerTimeline(
                 ),
                 modifier = Modifier
                     .tvFocusRing(RoundedCornerShape(999.dp))
+                    // Leaving the bar commits a pending seek, so the cursor never freezes.
+                    .onFocusChanged { if (isTv && !it.hasFocus) tvScrubber.finish() }
                     .tvSliderKeys(
                         value = shownProgress,
                         stepFraction = 0.01f,
@@ -936,6 +939,7 @@ private fun ModernTimeline(
                     ),
                     modifier = Modifier
                         .tvFocusRing(RoundedCornerShape(999.dp))
+                        .onFocusChanged { if (isTv && !it.hasFocus) tvScrubber.finish() }
                         .tvSliderKeys(
                             value = displayProgress,
                             stepFraction = 0.01f,
