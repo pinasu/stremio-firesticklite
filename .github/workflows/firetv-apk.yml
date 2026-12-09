@@ -209,7 +209,8 @@ jobs:
           if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
             version_name="${GITHUB_REF_NAME#firetv-v}"
           else
-            version_name="${INPUT_VERSION_NAME#v}"
+            version_name="${INPUT_VERSION_NAME#firetv-}"
+            version_name="${version_name#v}"
             if [[ -z "${version_name}" ]]; then
               version_name="0.1.${GITHUB_RUN_NUMBER}"
             fi
