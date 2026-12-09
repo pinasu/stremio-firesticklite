@@ -1524,7 +1524,14 @@ class MainViewModel(
                 // Local JNI/HTTP roundtrip to the on-device streaming server; comfortably finishes well under this.
                 delay(800)
                 val stats = playbackRepository.getStreamStatistics()
-                if (stats != null && stats.infoHash == infoHash) {
+                // Paused by the user: the player stops pulling data, so the torrent download slows
+                // down on purpose. Don't judge the stream (no banner, no auto-switch) meanwhile.
+                val runtime = playbackRepository.getPlayer()?.runtimeState?.value
+                val userPaused = runtime != null && !runtime.isPlaying && !runtime.isBuffering &&
+                    !runtime.ended && runtime.error == null
+                if (userPaused) {
+                    unhealthySinceMs = null
+                } else if (stats != null && stats.infoHash == infoHash) {
                     val tooFewSeeds = stats.peers < minSeedsThreshold.value
                     val tooSlow = minDownloadSpeedBps.value > 0 && stats.downloadSpeed < minDownloadSpeedBps.value
                     val isNearComplete = stats.streamProgress >= 0.95
