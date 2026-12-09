@@ -127,6 +127,16 @@ class MainViewModel(
     private val IDLE_TIMEOUT_MS = 5 * 60 * 1000L // 5 minutes
     private val UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000L
 
+    // Null when telemetry is compiled out (TELEMETRY_ENABLED=false): no PostHog event, identify or
+    // Crashlytics user id/custom key is ever sent.
+    private val posthog = com.posthog.PostHog.takeIf { com.stremio.mobile.BuildConfig.TELEMETRY_ENABLED }
+    private val crashlytics: com.google.firebase.crashlytics.FirebaseCrashlytics?
+        get() = if (com.stremio.mobile.BuildConfig.TELEMETRY_ENABLED) {
+            com.google.firebase.crashlytics.FirebaseCrashlytics.getInstance()
+        } else {
+            null
+        }
+
     private val serverPingStatus = MutableStateFlow("Not checked")
     private val isPingLoading = MutableStateFlow(false)
 
@@ -292,7 +302,12 @@ class MainViewModel(
         observeCoreAuth()
         observeStreamingServer()
         restoreCoreSession()
-        checkForUpdates(manual = true)
+        viewModelScope.launch {
+            runCatching { updateRepository.deleteStaleDownloads() }
+                .onFailure { error -> Timber.w(error, "Failed to delete stale update APKs") }
+        }
+        // Automatic check: respects the auto-update toggle and the 24 h interval.
+        checkForUpdates(manual = false)
 
         startServer() // Always start the streaming server on app startup
 
@@ -316,8 +331,8 @@ class MainViewModel(
                     val email = accountState.email
                     if (!email.isNullOrBlank()) {
                         val hashedEmail = sha256(email)
-                        com.posthog.PostHog.identify(hashedEmail)
-                        com.google.firebase.crashlytics.FirebaseCrashlytics.getInstance().setUserId(hashedEmail)
+                        posthog?.identify(hashedEmail)
+                        crashlytics?.setUserId(hashedEmail)
                     }
                 }
             }
@@ -330,7 +345,7 @@ class MainViewModel(
         viewModelScope.launch {
             authRepository.getTraktAuthFlow().collect { traktAuth ->
                 if (traktAuth && !isTraktAuthenticated.value) {
-                    com.posthog.PostHog.capture(event = "Trakt Authenticated")
+                    posthog?.capture(event = "Trakt Authenticated")
                 }
                 isTraktAuthenticated.value = traktAuth
             }
@@ -364,13 +379,13 @@ class MainViewModel(
                     StreamingServerState.Starting -> "Starting"
                     StreamingServerState.Stopped -> "Stopped"
                 }
-                com.posthog.PostHog.capture(
+                posthog?.capture(
                     event = "Streaming Server State Changed",
                     properties = mapOf("new_state" to stateName)
                 )
-                com.google.firebase.crashlytics.FirebaseCrashlytics.getInstance().setCustomKey("server_state", stateName)
+                crashlytics?.setCustomKey("server_state", stateName)
                 if (state is StreamingServerState.Failed) {
-                    com.google.firebase.crashlytics.FirebaseCrashlytics.getInstance().setCustomKey("server_error", formatServerErrorMessage(state.message))
+                    crashlytics?.setCustomKey("server_error", formatServerErrorMessage(state.message))
                 }
 
                 if (state is StreamingServerState.Ready) {
@@ -500,7 +515,7 @@ class MainViewModel(
             }
 
             for ((key, value) in changes) {
-                com.posthog.PostHog.capture(
+                posthog?.capture(
                     event = "Setting Changed",
                     properties = mapOf(
                         "setting_name" to key,
@@ -625,13 +640,13 @@ class MainViewModel(
         isAnalyticsEnabled.value = enabled
         
         if (enabled) {
-            com.posthog.PostHog.optIn()
+            posthog?.optIn()
         } else {
-            com.posthog.PostHog.optOut()
+            posthog?.optOut()
         }
         
         com.google.firebase.crashlytics.FirebaseCrashlytics.getInstance()
-            .setCrashlyticsCollectionEnabled(enabled)
+            .setCrashlyticsCollectionEnabled(enabled && com.stremio.mobile.BuildConfig.TELEMETRY_ENABLED)
     }
 
     fun setAutoUpdateEnabled(enabled: Boolean) {
@@ -652,12 +667,13 @@ class MainViewModel(
     fun checkForUpdates(manual: Boolean) {
         viewModelScope.launch {
             if (!manual) {
+                if (!com.stremio.mobile.BuildConfig.UPDATER_ENABLED) return@launch
                 if (!isAutoUpdateEnabled.value) return@launch
                 val lastCheckMs = authRepository.getLastUpdateCheckMs()
                 if (System.currentTimeMillis() - lastCheckMs < UPDATE_CHECK_INTERVAL_MS) return@launch
             }
 
-            com.posthog.PostHog.capture(
+            posthog?.capture(
                 event = "Update Check Started",
                 properties = mapOf("manual" to manual)
             )
@@ -668,7 +684,7 @@ class MainViewModel(
             }) {
                 is UpdateState.Available -> {
                     authRepository.setLastUpdateCheckMs(System.currentTimeMillis())
-                    com.posthog.PostHog.capture(
+                    posthog?.capture(
                         event = "Update Check Finished",
                         properties = mapOf(
                             "status" to "Available",
@@ -684,7 +700,7 @@ class MainViewModel(
                 }
                 is UpdateState.UpToDate -> {
                     authRepository.setLastUpdateCheckMs(System.currentTimeMillis())
-                    com.posthog.PostHog.capture(
+                    posthog?.capture(
                         event = "Update Check Finished",
                         properties = mapOf(
                             "status" to "UpToDate",
@@ -694,7 +710,7 @@ class MainViewModel(
                     _updateState.value = result
                 }
                 is UpdateState.Error -> {
-                    com.posthog.PostHog.capture(
+                    posthog?.capture(
                         event = "Update Check Finished",
                         properties = mapOf(
                             "status" to "Error",
@@ -850,14 +866,14 @@ class MainViewModel(
         viewModelScope.launch {
             authRepository.logoutTrakt()
         }
-        com.posthog.PostHog.capture(event = "Trakt Logged Out")
+        posthog?.capture(event = "Trakt Logged Out")
     }
 
     fun installTraktAddon() {
         viewModelScope.launch {
             authRepository.installTraktAddon()
         }
-        com.posthog.PostHog.capture(event = "Trakt Addon Installed")
+        posthog?.capture(event = "Trakt Addon Installed")
     }
 
     private fun restoreCoreSession() {
@@ -1352,7 +1368,7 @@ class MainViewModel(
                 runCatching { startServerInternal() }
                     .onFailure { error ->
                         val errorMsg = "Streaming server failed to start: ${error.message ?: "Unknown error"}"
-                        com.posthog.PostHog.capture(
+                        posthog?.capture(
                             event = "Stream Playback Failed",
                             properties = mapOf(
                                 "player_engine" to engine.name,
@@ -1372,7 +1388,7 @@ class MainViewModel(
                 displayTitle = playbackDisplayTitle(),
             )
             if (!loaded) {
-                com.posthog.PostHog.capture(
+                posthog?.capture(
                     event = "Stream Playback Failed",
                     properties = mapOf(
                         "player_engine" to engine.name,
@@ -1382,7 +1398,7 @@ class MainViewModel(
                 streams.value = streams.value.copy(isResolving = false, error = "Could not resolve a playable stream.")
                 return@launch
             }
-            com.posthog.PostHog.capture(
+            posthog?.capture(
                 event = "Stream Playback Started",
                 properties = mapOf(
                     "stream_type" to option.addonTitle,
@@ -1756,7 +1772,7 @@ class MainViewModel(
                     error = if (searchShelves.value.isEmpty()) "No results for \"$trimmed\"." else null,
                 )
             }
-            com.posthog.PostHog.capture(
+            posthog?.capture(
                 event = "Content Searched",
                 properties = mapOf(
                     "query_length" to trimmed.length,
@@ -1855,7 +1871,7 @@ class MainViewModel(
         val inLibrary = library.value.items.any { it.id == item.id && it.type == item.type }
         if (inLibrary) {
             catalogRepository.removeFromLibrary(item.id)
-            com.posthog.PostHog.capture(
+            posthog?.capture(
                 event = "Library Item Removed",
                 properties = mapOf(
                     "item_type" to item.type,
@@ -1864,7 +1880,7 @@ class MainViewModel(
             )
         } else {
             catalogRepository.addToLibrary(item)
-            com.posthog.PostHog.capture(
+            posthog?.capture(
                 event = "Library Item Added",
                 properties = mapOf(
                     "item_type" to item.type,
@@ -1893,7 +1909,7 @@ class MainViewModel(
 
     fun installAddon(item: AddonItem) {
         addonRepository.installAddon(item)
-        com.posthog.PostHog.capture(
+        posthog?.capture(
             event = "Addon Installed",
             properties = mapOf(
                 "addon_id" to sha256(item.id),
@@ -1906,7 +1922,7 @@ class MainViewModel(
 
     fun uninstallAddon(item: AddonItem) {
         addonRepository.uninstallAddon(item)
-        com.posthog.PostHog.capture(
+        posthog?.capture(
             event = "Addon Uninstalled",
             properties = mapOf(
                 "addon_id" to sha256(item.id),
@@ -1919,7 +1935,7 @@ class MainViewModel(
 
     fun upgradeAddon(item: AddonItem) {
         addonRepository.upgradeAddon(item)
-        com.posthog.PostHog.capture(
+        posthog?.capture(
             event = "Addon Upgraded",
             properties = mapOf(
                 "addon_id" to sha256(item.id),
@@ -1951,7 +1967,7 @@ class MainViewModel(
         if (!url.startsWith("http://") && !url.startsWith("https://")) return false
         val isUrl = runCatching { URL(url) }.isSuccess
         if (isUrl) {
-            com.posthog.PostHog.capture(
+            posthog?.capture(
                 event = "Custom Addon Detail Opened",
                 properties = mapOf(
                     "hashed_url" to sha256(url)
@@ -2000,8 +2016,8 @@ class MainViewModel(
         authRepository.clearSavedSession()
         account.value = AccountUiState()
         refreshLibrary()
-        com.posthog.PostHog.reset()
-        com.google.firebase.crashlytics.FirebaseCrashlytics.getInstance().setUserId("")
+        posthog?.reset()
+        crashlytics?.setUserId("")
     }
 
     fun clearAccountError() {

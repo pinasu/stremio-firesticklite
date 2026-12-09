@@ -48,9 +48,19 @@ if (localPropertiesFile.exists()) {
 }
 val posthogApiKey = (localProperties.getProperty("posthog.apiKey") ?: System.getenv("POSTHOG_API_KEY") ?: "").trim()
 val posthogHost = (localProperties.getProperty("posthog.host") ?: System.getenv("POSTHOG_HOST") ?: "https://us.i.posthog.com").trim()
-// GitHub "owner/repo" used by the in-app updater. Forks (such as the Fire TV build) can point it
-// at their own releases with -PUPDATE_REPOSITORY=owner/repo or the UPDATE_REPOSITORY env var.
-val updateRepository = (stringPropertyOrEnv("UPDATE_REPOSITORY") ?: "perpetus/stremio-android").trim()
+// GitHub "owner/repo" used by the in-app updater, set with -PUPDATE_REPOSITORY=owner/repo or the
+// UPDATE_REPOSITORY env var (the Fire TV workflow sets it to this fork). When it is not set the
+// updater is disabled: no check is made, so a local build never offers the upstream phone APK.
+val updateRepository = stringPropertyOrEnv("UPDATE_REPOSITORY")?.trim()
+    ?.also { repo ->
+        if (!Regex("""[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+""").matches(repo)) {
+            throw GradleException("UPDATE_REPOSITORY must be owner/repo, got: $repo")
+        }
+    }
+    .orEmpty()
+// Telemetry (Firebase Analytics/Performance/Crashlytics, PostHog) is OFF by default for the Fire TV
+// build. -PTELEMETRY_ENABLED=true (or the env var) turns it back on.
+val telemetryEnabled = stringPropertyOrEnv("TELEMETRY_ENABLED")?.toBooleanStrictOrNull() ?: false
 
 android {
     namespace = "com.stremio.mobile"
@@ -70,12 +80,20 @@ android {
         targetSdk = 37
         versionCode = stringPropertyOrEnv("VERSION_CODE")?.toIntOrNull() ?: 1
         versionName = stringPropertyOrEnv("VERSION_NAME") ?: "0.1.0"
-        ndk {
-            abiFilters.addAll(supportedAbis)
+        // With -PTARGET_ABIS the ABI splits alone select the libraries: AGP 9 rejects ndk.abiFilters
+        // that overlap split filters when no universal APK is built ("Conflicting configuration").
+        if (targetAbis == null) {
+            ndk {
+                abiFilters.addAll(supportedAbis)
+            }
         }
         buildConfigField("String", "POSTHOG_API_KEY", "\"$posthogApiKey\"")
         buildConfigField("String", "POSTHOG_HOST", "\"$posthogHost\"")
         buildConfigField("String", "UPDATE_REPOSITORY", "\"$updateRepository\"")
+        buildConfigField("boolean", "UPDATER_ENABLED", updateRepository.isNotEmpty().toString())
+        buildConfigField("boolean", "TELEMETRY_ENABLED", telemetryEnabled.toString())
+        manifestPlaceholders["telemetryEnabled"] = telemetryEnabled.toString()
+        manifestPlaceholders["telemetryDisabled"] = (!telemetryEnabled).toString()
     }
 
     splits {

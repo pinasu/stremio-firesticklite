@@ -154,3 +154,28 @@ di installare.
 - Login con Facebook e autenticazione Trakt aprono il browser: su Fire TV serve un browser
   installato (Silk). Il login con email e password funziona direttamente.
 - Il campo di ricerca apre la tastiera a schermo di Fire TV; ↑/↓ escono dal campo.
+
+## Aggiornamenti in-app, telemetria e sicurezza
+
+- **Updater**: attivo solo se la build riceve `-PUPDATE_REPOSITORY=owner/repo`. Il workflow
+  `firetv-apk.yml` usa `pinasu/stremio-firesticklite` (sovrascrivibile con la variabile di
+  repository `UPDATE_REPOSITORY`); una build locale senza la proprietà ha l'updater disattivato e
+  la sezione "App updates" nascosta. Il controllo automatico avviene all'avvio al massimo una
+  volta ogni 24 ore (se l'interruttore è attivo).
+- **Release**: il tag deve essere `firetv-vX.Y.Z` con tre componenti numeriche (il workflow si
+  ferma altrimenti); l'updater estrae `X.Y.Z` dal tag. Ogni release contiene
+  `StremioMobile-vX.Y.Z-SHA256SUMS.txt`: senza il file o senza la riga dell'APK l'aggiornamento
+  viene rifiutato, così come un APK con checksum diverso o firmato con una chiave diversa da
+  quella dell'app installata. Gli APK scaricati vengono eliminati al successivo avvio.
+- Se il permesso "installa app sconosciute" non è concesso: Impostazioni di Fire TV → La mia
+  Fire TV → Opzioni sviluppatore → Installa app sconosciute → abilita Stremio.
+- **Telemetria disattivata**: Firebase Analytics, Performance e Crashlytics sono disattivati via
+  manifest e PostHog non viene inizializzato. Per riattivarli: `-PTELEMETRY_ENABLED=true`.
+- **Backup disattivato** (`allowBackup="false"`): la chiave di accesso Stremio non può essere
+  estratta con `adb backup`.
+- I link `magnet:`, `stremio://` e i file `.torrent` non vengono più associati all'app (non erano
+  gestiti).
+- Workflow: `release-apk.yml` (APK multi-ABI per telefoni) è stato rimosso, `android-nightly.yml`
+  si avvia solo manualmente. Il workflow Fire TV installa l'NDK `29.0.13846066` così che tutte le
+  librerie native (incluso `libc++_shared.so`) vengano strippate, e fallisce se una libreria ha
+  ancora sezioni di debug.

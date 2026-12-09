@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       version_name:
-        description: Version name (optional)
+        description: Version name X.Y.Z (optional, default 0.1.<run number>)
         required: false
       publish_release:
         description: Publish the APKs as a GitHub Release (used by the in-app updater)
@@ -149,6 +149,11 @@ jobs:
 
     env:
       TARGET_ABI: armeabi-v7a
+      # Must match ndkVersion in app/build.gradle.kts: AGP strips the native libraries only when
+      # this exact NDK is installed (otherwise libc++_shared.so ships with ~6 MB of debug info).
+      NDK_VERSION: "29.0.13846066"
+      # GitHub releases checked by the in-app updater (repository variable UPDATE_REPOSITORY overrides).
+      UPDATE_REPOSITORY: ${{ vars.UPDATE_REPOSITORY || 'pinasu/stremio-firesticklite' }}
 
     steps:
       - name: Checkout
@@ -198,14 +203,22 @@ jobs:
 
       - name: Resolve version
         shell: bash
+        env:
+          INPUT_VERSION_NAME: ${{ inputs.version_name }}
         run: |
           if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
             version_name="${GITHUB_REF_NAME#firetv-v}"
           else
-            version_name="${{ inputs.version_name }}"
+            version_name="${INPUT_VERSION_NAME#firetv-}"
+            version_name="${version_name#v}"
             if [[ -z "${version_name}" ]]; then
               version_name="0.1.${GITHUB_RUN_NUMBER}"
             fi
+          fi
+          # The in-app updater compares X.Y.Z versions taken from the "firetv-vX.Y.Z" tag.
+          if [[ ! "${version_name}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Version must be X.Y.Z with three numeric components, got '${version_name}'"
+            exit 1
           fi
           echo "VERSION_NAME=${version_name}" >> "${GITHUB_ENV}"
           echo "VERSION_CODE=${GITHUB_RUN_NUMBER}" >> "${GITHUB_ENV}"
@@ -239,6 +252,18 @@ jobs:
           fi
           echo "ANDROID_KEYSTORE_FILE=${keystore_file}" >> "${GITHUB_ENV}"
 
+      - name: Install Android NDK ${{ env.NDK_VERSION }}
+        shell: bash
+        run: |
+          sdkmanager="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "${sdkmanager}" ]]; then
+            sdkmanager="$(command -v sdkmanager)"
+          fi
+          # (yes || true): with pipefail, yes dying of SIGPIPE would otherwise fail the step.
+          (yes || true) | "${sdkmanager}" --install "ndk;${NDK_VERSION}" > /dev/null
+          test -x "${ANDROID_HOME}/ndk/${NDK_VERSION}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
+          echo "Installed NDK ${NDK_VERSION}"
+
       - name: Build release APK
         run: >
           ./gradlew
@@ -247,7 +272,7 @@ jobs:
           --warning-mode all
           -PVERSION_CODE=${VERSION_CODE}
           -PVERSION_NAME=${VERSION_NAME}
-          -PUPDATE_REPOSITORY=${{ github.repository }}
+          -PUPDATE_REPOSITORY=${UPDATE_REPOSITORY}
           -PTARGET_ABIS=${TARGET_ABI}
 
       - name: Collect and verify the APK
@@ -276,7 +301,29 @@ jobs:
           done
           [[ "${missing}" -eq 0 ]]
 
-          (cd dist && sha256sum "${apk_name}" > "StremioMobile-v${VERSION_NAME}-SHA256SUMS.txt")
+          # Every native library must be stripped (no debug sections) to keep the APK small.
+          libs_dir="$(mktemp -d)"
+          unzip -q -o "dist/${apk_name}" "lib/${TARGET_ABI}/*" -d "${libs_dir}"
+          readelf="${ANDROID_HOME}/ndk/${NDK_VERSION}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          unstripped=0
+          for so in "${libs_dir}/lib/${TARGET_ABI}"/*.so; do
+            size="$(stat -c %s "${so}")"
+            sections="$("${readelf}" -S --wide "${so}")"
+            if grep -q '\.debug_' <<< "${sections}"; then
+              echo "::error::$(basename "${so}") still has debug sections (${size} bytes)"
+              unstripped=1
+            else
+              echo "stripped $(basename "${so}") (${size} bytes)"
+            fi
+          done
+          rm -rf "${libs_dir}"
+          [[ "${unstripped}" -eq 0 ]]
+
+          # The in-app updater refuses an update without a SHA256SUMS line for the APK.
+          sums_name="StremioMobile-v${VERSION_NAME}-SHA256SUMS.txt"
+          (cd dist && sha256sum "${apk_name}" > "${sums_name}" && sha256sum --check "${sums_name}")
+          grep -q "  ${apk_name}\$" "dist/${sums_name}"
+          echo "APK size: $(stat -c %s "dist/${apk_name}") bytes"
           ls -la dist
 
       - name: Upload workflow artifacts

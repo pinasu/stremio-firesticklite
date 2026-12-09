@@ -1,8 +1,8 @@
 name: Android Nightly APK
 
+# Manual only: this fork ships just the Fire TV APK (firetv-apk.yml); a scheduled 4-ABI debug
+# build is not needed.
 on:
-  schedule:
-    - cron: "17 2 * * *"
   workflow_dispatch:
 
 permissions:

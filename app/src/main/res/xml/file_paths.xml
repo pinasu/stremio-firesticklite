@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
-    <external-files-path
+    <!-- Internal storage: on API 28 external app storage is writable by other apps holding
+         WRITE_EXTERNAL_STORAGE, so a verified update APK could be swapped before installation. -->
+    <files-path
         name="updates"
         path="updates/" />
 </paths>
