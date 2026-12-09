@@ -27,6 +27,7 @@ import com.stremio.mobile.presentation.components.ThemedButton
 import com.stremio.mobile.presentation.components.ThemedCard
 import com.stremio.mobile.server.StreamingServerState
 import com.stremio.mobile.server.formatServerErrorMessage
+import com.stremio.mobile.presentation.tv.LocalIsTvDevice
 
 @Composable
 fun StreamingSettingsScreen(
@@ -45,6 +46,7 @@ fun StreamingSettingsScreen(
     onSetAutoSwitchOnDeadStream: (Boolean) -> Unit,
     onBack: () -> Unit
 ) {
+    val isTv = LocalIsTvDevice.current
     Column(
         modifier = Modifier.padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -119,34 +121,61 @@ fun StreamingSettingsScreen(
                 modifier = Modifier.padding(start = 4.dp, top = 8.dp)
             )
 
-            val cacheSizes = listOf(
-                0.0 to "Disabled",
-                2147483648.0 to "2 GB",
-                5368709120.0 to "5 GB",
-                10737418240.0 to "10 GB",
-                21474836480.0 to "20 GB"
-            )
+            val gb = 1024.0 * 1024.0 * 1024.0
+            // TV (Fire TV Stick Lite, ~8 GB storage): small caches only.
+            val cacheSizes = if (isTv) {
+                listOf(
+                    0.0 to "Disabled",
+                    1 * gb to "1 GB",
+                    2 * gb to "2 GB",
+                    3 * gb to "3 GB",
+                )
+            } else {
+                listOf(
+                    0.0 to "Disabled",
+                    2 * gb to "2 GB",
+                    5 * gb to "5 GB",
+                    10 * gb to "10 GB",
+                    20 * gb to "20 GB",
+                )
+            }
+            val cacheLabel: (Double?) -> String = { bytes ->
+                when {
+                    bytes == null || bytes.isInfinite() -> "Unlimited"
+                    bytes <= 0.0 -> "Disabled"
+                    else -> String.format(java.util.Locale.US, "%.1f GB", bytes / gb).replace(".0 GB", " GB")
+                }
+            }
 
-            val torrentProfiles = listOf(
-                200L to "Default (Balanced)",
-                80L to "Soft (Low Connections)",
-                500L to "Fast (High Connections)",
-                800L to "Ultra Fast (Unrestricted)"
-            )
+            // The server's own default is 800 connections: too many for a 1 GB TV stick.
+            val torrentProfiles = if (isTv) {
+                listOf(
+                    80L to "80 (Low)",
+                    150L to "150",
+                    200L to "200 (Recommended)",
+                )
+            } else {
+                listOf(
+                    80L to "80 (Low)",
+                    200L to "200 (Balanced)",
+                    500L to "500 (Fast)",
+                    800L to "800 (Server default)",
+                )
+            }
+            val connectionsLabel: (Long) -> String = { value ->
+                if (value == 800L) "800 (Server default)" else value.toString()
+            }
 
-            val transcodeProfiles = listOf(
-                "disabled" to "No Transcoding",
-                "default" to "Default (Balanced)",
-                "fast" to "Fast (Lower Quality)",
-                "slow" to "High Quality (High CPU)"
-            )
+            // No "Transcoding Profile": its values are not recognized by the server and there is
+            // no ffmpeg transcoding in the Android streaming server.
 
             SettingsDropdownRow(
                 title = "Server Cache Size",
-                selectedValue = serverSettings.cacheSize ?: 10737418240.0,
+                selectedValue = serverSettings.cacheSize,
                 options = cacheSizes,
                 onSelect = { onUpdateServerSettings(serverSettings.copy(cacheSize = it)) },
-                description = "Disk cache allocated for torrent file buffers"
+                description = "Disk cache for torrent data. Applies after app restart.",
+                fallbackLabel = cacheLabel
             )
 
             SettingsDropdownRow(
@@ -154,15 +183,8 @@ fun StreamingSettingsScreen(
                 selectedValue = serverSettings.btMaxConnections,
                 options = torrentProfiles,
                 onSelect = { onUpdateServerSettings(serverSettings.copy(btMaxConnections = it)) },
-                description = "Maximum peers that can connect simultaneously"
-            )
-
-            SettingsDropdownRow(
-                title = "Transcoding Profile",
-                selectedValue = serverSettings.transcodeProfile ?: "default",
-                options = transcodeProfiles,
-                onSelect = { onUpdateServerSettings(serverSettings.copy(transcodeProfile = it)) },
-                description = "Adjust CPU usage for mobile video stream transcoding"
+                description = "Maximum peers that can connect simultaneously",
+                fallbackLabel = connectionsLabel
             )
 
             SettingsToggleRow(
@@ -196,9 +218,10 @@ fun StreamingSettingsScreen(
             100_000L to "100 KB/s",
             200_000L to "200 KB/s",
         )
-        val qualityOptions = listOf(
+        // TV (Fire TV Stick Lite): max 1080p output, no 4K option.
+        val qualityOptions = listOfNotNull(
             "Any" to "Any",
-            "2160p" to "4K",
+            ("2160p" to "4K").takeIf { !isTv },
             "1080p" to "1080p",
             "720p" to "720p",
             "480p" to "480p",

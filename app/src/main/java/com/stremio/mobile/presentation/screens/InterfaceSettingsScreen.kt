@@ -11,6 +11,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.stremio.mobile.core.theme.AppFont
 import com.stremio.mobile.core.theme.MutedText
+import com.stremio.mobile.presentation.tv.LocalIsTvDevice
 
 @Composable
 fun InterfaceSettingsScreen(
@@ -33,6 +34,7 @@ fun InterfaceSettingsScreen(
     onNavigateToLiquidGlassLab: () -> Unit,
     onBack: () -> Unit
 ) {
+    val isTv = LocalIsTvDevice.current
     Column(
         modifier = Modifier.padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -74,12 +76,15 @@ fun InterfaceSettingsScreen(
                 modifier = Modifier.padding(start = 4.dp, top = 8.dp)
             )
 
-            SettingsDropdownRow(
-                title = "Global UI Style",
-                selectedValue = globalUiStyle,
-                options = uiStyles,
-                onSelect = onSetGlobalUiStyle,
-            )
+            // TV: always the classic style (no backdrop blur on API 28).
+            if (!isTv) {
+                SettingsDropdownRow(
+                    title = "Global UI Style",
+                    selectedValue = globalUiStyle,
+                    options = uiStyles,
+                    onSelect = onSetGlobalUiStyle,
+                )
+            }
 
             val fonts = AppFont.entries.map { it to it.displayName }
             SettingsDropdownRow(
@@ -90,50 +95,53 @@ fun InterfaceSettingsScreen(
                 description = "Choose the default system font for the application"
             )
 
-            SettingsDropdownRow(
-                title = "Glass Effects",
-                selectedValue = glassEffectsMode,
-                options = glassEffects,
-                onSelect = onSetGlassEffectsMode,
-                description = "Controls Liquid Glass performance and blur usage"
-            )
-
-            SettingsSliderRow(
-                title = "Glass Transparency",
-                value = globalGlassAlpha,
-                onValueChange = onSetGlobalGlassAlpha,
-                valueRange = 0f..0.6f,
-                description = "Adjust opacity of Liquid Glass surfaces"
-            )
-
-            SettingsToggleRow(
-                title = "Adaptive Glass Contrast",
-                checked = adaptiveGlassContrast,
-                onCheckedChange = onSetAdaptiveGlassContrastEnabled,
-                description = "Boosts tint, borders, and shadows over bright or busy content"
-            )
-
-            SettingsToggleRow(
-                title = "Haptic Feedback",
-                checked = glassHapticsEnabled,
-                onCheckedChange = onSetGlassHapticsEnabled,
-                description = "Enable tactile ticks on interactions"
-            )
-
-            if (glassHapticsEnabled) {
+            // TV: Liquid Glass, haptics and its lab are unsupported (no blur on API 28, no vibrator).
+            if (!isTv) {
                 SettingsDropdownRow(
-                    title = "Haptic Intensity",
-                    selectedValue = hapticsIntensity,
-                    options = intensities,
-                    onSelect = onSetHapticsIntensity
+                    title = "Glass Effects",
+                    selectedValue = glassEffectsMode,
+                    options = glassEffects,
+                    onSelect = onSetGlassEffectsMode,
+                    description = "Controls Liquid Glass performance and blur usage"
+                )
+
+                SettingsSliderRow(
+                    title = "Glass Transparency",
+                    value = globalGlassAlpha,
+                    onValueChange = onSetGlobalGlassAlpha,
+                    valueRange = 0f..0.6f,
+                    description = "Adjust opacity of Liquid Glass surfaces"
+                )
+
+                SettingsToggleRow(
+                    title = "Adaptive Glass Contrast",
+                    checked = adaptiveGlassContrast,
+                    onCheckedChange = onSetAdaptiveGlassContrastEnabled,
+                    description = "Boosts tint, borders, and shadows over bright or busy content"
+                )
+
+                SettingsToggleRow(
+                    title = "Haptic Feedback",
+                    checked = glassHapticsEnabled,
+                    onCheckedChange = onSetGlassHapticsEnabled,
+                    description = "Enable tactile ticks on interactions"
+                )
+
+                if (glassHapticsEnabled) {
+                    SettingsDropdownRow(
+                        title = "Haptic Intensity",
+                        selectedValue = hapticsIntensity,
+                        options = intensities,
+                        onSelect = onSetHapticsIntensity
+                    )
+                }
+
+                SettingsClickRow(
+                    title = "Liquid Glass Lab",
+                    onClick = onNavigateToLiquidGlassLab,
+                    description = "Fine-tune blur, refraction, highlights, and custom values"
                 )
             }
-
-            SettingsClickRow(
-                title = "Liquid Glass Lab",
-                onClick = onNavigateToLiquidGlassLab,
-                description = "Fine-tune blur, refraction, highlights, and custom values"
-            )
 
             Text(
                 text = "INTERFACE",
@@ -148,22 +156,25 @@ fun InterfaceSettingsScreen(
                 selectedValue = settings.interfaceLanguage,
                 options = languages,
                 onSelect = { onUpdateSettings(settings.copy(interfaceLanguage = it)) },
-                description = "Choose language for menus and catalogs"
+                description = "Language of catalogs and subtitles provided by addons (app menus stay in English)"
             )
 
-            SettingsToggleRow(
-                title = "Hide Spoilers",
-                checked = settings.hideSpoilers,
-                onCheckedChange = { onUpdateSettings(settings.copy(hideSpoilers = it)) },
-                description = "Blur unwatched movies and series episode posters"
-            )
+            // TV: Hide Spoilers and Gamepad Support are not used by this app.
+            if (!isTv) {
+                SettingsToggleRow(
+                    title = "Hide Spoilers",
+                    checked = settings.hideSpoilers,
+                    onCheckedChange = { onUpdateSettings(settings.copy(hideSpoilers = it)) },
+                    description = "Blur unwatched movies and series episode posters"
+                )
 
-            SettingsToggleRow(
-                title = "Gamepad Support",
-                checked = settings.gamepadSupport,
-                onCheckedChange = { onUpdateSettings(settings.copy(gamepadSupport = it)) },
-                description = "Enable remote control and gamepad navigation support"
-            )
+                SettingsToggleRow(
+                    title = "Gamepad Support",
+                    checked = settings.gamepadSupport,
+                    onCheckedChange = { onUpdateSettings(settings.copy(gamepadSupport = it)) },
+                    description = "Enable remote control and gamepad navigation support"
+                )
+            }
         }
     }
 }

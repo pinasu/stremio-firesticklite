@@ -57,6 +57,32 @@ qualunque dispositivo senza touchscreen).
 | Dialog "Downloading Update" | Indietro / Cancel | Annulla il download |
 | Dialog "Streaming Server Error" | Indietro | Chiude il dialog (Exit esce dall'app) |
 
+## Impostazioni su Fire TV
+
+Su TV le impostazioni sono adattate al Fire TV Stick Lite (1 GB di RAM, ~8 GB di spazio, uscita
+max 1080p, niente HDR/AV1, niente touch né vibrazione); su telefono non cambia nulla.
+
+| Impostazione | Su TV |
+|---|---|
+| Torrent Connections Limit | Opzioni 80 / 150 / 200. Al primo avvio viene impostato **200** una sola volta (il default del server è 800); poi vale la scelta dell'utente. |
+| Server Cache Size | Opzioni Disattivata / 1 / 2 / 3 GB. Al primo avvio, se la cache del server è illimitata, > 2 GB o > 40% dello spazio libero, viene impostata **2 GB** una sola volta. Si applica al riavvio dell'app (il server la legge solo all'avvio). |
+| Seeding | Disattivato una sola volta al primo avvio. |
+| Transcoding Profile | Rimossa (anche su telefono): il server Android non transcodifica e non riconosce quei valori. |
+| Frame Rate Matching | Disattivato una sola volta al primo avvio. Se attivato cambia solo la frequenza di aggiornamento, mai la risoluzione ("Frame Rate & Resolution" vale come "Frame Rate Only"), e solo verso un multiplo intero dei fps del video (mai p.es. 23,976 → 50 Hz). All'uscita dal player torna la modalità di sistema. |
+| Play in Background | Nascosta: su TV il player va sempre in pausa quando l'app passa in background. |
+| Hardware Decoding | Nascosta e sempre attiva. |
+| Preferred Video Quality | Default 1080p, senza l'opzione 4K. |
+| Audio Passthrough | Con il passthrough attivo si usano le capacità reali dell'uscita HDMI, così AC3/E-AC3 5.1 arriva intatto al ricevitore. |
+| Stile UI / Liquid Glass | Stile classico e effetti statici forzati (il blur non è supportato su API 28); nascoste Global UI Style, Player UI Style, Glass Effects, Glass Transparency, Adaptive Glass Contrast e Liquid Glass Lab. |
+| Altre voci nascoste | Keep Screen On, Hide Spoilers, Gamepad Support, Haptic Feedback e intensità, Mobile Data warning, Auto-Start on Boot, Server Foreground Service (la voce "Android Settings" sparisce se resta vuota). |
+
+Valide ovunque: il logout cancella solo la sessione (authKey/email), non le impostazioni locali; il
+colore di sfondo dei sottotitoli ha l'opzione "None" (trasparente); "Default Audio Language" mostra
+"Default / None" quando non è impostata; i valori fuori elenco (p.es. il default del core per
+"Next Video Notification") sono mostrati in secondi o GB; il controllo "stream troppo lento" non
+scatta mentre il video è in pausa; "Interface Language" cambia la lingua di cataloghi e sottotitoli,
+non quella dei menu dell'app.
+
 ## Come ottenere l'APK
 
 Il Fire TV Stick Lite usa Fire OS 7 (Android 9) a 32 bit: serve l'APK **armeabi-v7a**, ed è

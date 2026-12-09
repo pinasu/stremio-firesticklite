@@ -11,6 +11,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.stremio.mobile.core.theme.MutedText
+import com.stremio.mobile.presentation.tv.LocalIsTvDevice
 
 @Composable
 fun AndroidSettingsScreen(
@@ -33,49 +34,53 @@ fun AndroidSettingsScreen(
     ) {
         SettingsHeader(title = "Android Settings", onBack = onBack)
 
-        Text(
-            text = "SYSTEM & INTEGRATION",
-            color = MutedText,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(start = 4.dp, top = 8.dp)
-        )
+        // TV (Fire TV Stick Lite): no boot auto-start, the server service lifecycle is managed by
+        // the app, the player always keeps the screen on, and there is no cellular data.
+        if (!LocalIsTvDevice.current) {
+            Text(
+                text = "SYSTEM & INTEGRATION",
+                color = MutedText,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(start = 4.dp, top = 8.dp)
+            )
 
-        SettingsToggleRow(
-            title = "Auto-Start Server on Boot",
-            checked = isAutoStartOnBoot,
-            onCheckedChange = onSetAutoStartOnBoot,
-            description = "Start the local torrent streaming server when your phone boots"
-        )
+            SettingsToggleRow(
+                title = "Auto-Start Server on Boot",
+                checked = isAutoStartOnBoot,
+                onCheckedChange = onSetAutoStartOnBoot,
+                description = "Start the local torrent streaming server when your phone boots"
+            )
 
-        SettingsToggleRow(
-            title = "Server Foreground Service",
-            checked = isServerInForeground,
-            onCheckedChange = onSetServerInForeground,
-            description = "Run server as a foreground service with notification (prevents Android from killing it)"
-        )
+            SettingsToggleRow(
+                title = "Server Foreground Service",
+                checked = isServerInForeground,
+                onCheckedChange = onSetServerInForeground,
+                description = "Run server as a foreground service with notification (prevents Android from killing it)"
+            )
 
-        SettingsToggleRow(
-            title = "Keep Screen On",
-            checked = isKeepScreenOn,
-            onCheckedChange = onSetKeepScreenOn,
-            description = "Prevent the screen from turning off during video playback"
-        )
+            SettingsToggleRow(
+                title = "Keep Screen On",
+                checked = isKeepScreenOn,
+                onCheckedChange = onSetKeepScreenOn,
+                description = "Prevent the screen from turning off during video playback"
+            )
 
-        Text(
-            text = "NETWORK & DATA USAGE",
-            color = MutedText,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(start = 4.dp, top = 8.dp)
-        )
+            Text(
+                text = "NETWORK & DATA USAGE",
+                color = MutedText,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(start = 4.dp, top = 8.dp)
+            )
 
-        SettingsToggleRow(
-            title = "Mobile Data warning",
-            checked = isMobileDataWarning,
-            onCheckedChange = onSetMobileDataWarning,
-            description = "Warn before streaming movies or TV shows over cellular connections"
-        )
+            SettingsToggleRow(
+                title = "Mobile Data warning",
+                checked = isMobileDataWarning,
+                onCheckedChange = onSetMobileDataWarning,
+                description = "Warn before streaming movies or TV shows over cellular connections"
+            )
+        }
 
         // Telemetry is compiled out of this build (TELEMETRY_ENABLED=false): nothing to configure.
         if (BuildConfig.TELEMETRY_ENABLED) {
