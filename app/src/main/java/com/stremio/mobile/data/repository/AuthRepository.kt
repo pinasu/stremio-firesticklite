@@ -308,8 +308,15 @@ class AuthRepository(
             .apply()
     }
 
+    /**
+     * Logout: removes only the saved session. The same preferences file also holds every local
+     * setting (UI style, player options, update choices...), which must survive a logout.
+     */
     fun clearSavedSession() {
-        preferences.edit().clear().apply()
+        preferences.edit()
+            .remove("authKey")
+            .remove("email")
+            .apply()
     }
 
     suspend fun loginWithToken(authKey: String) {
