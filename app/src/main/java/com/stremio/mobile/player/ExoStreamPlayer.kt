@@ -12,6 +12,7 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -95,9 +96,18 @@ class ExoStreamPlayer(
             }
         }
 
+        // Fire TV Stick Lite: ~400-500 MB free RAM. Cap the forward buffer by bytes (40 MB) and
+        // keep the time window short, so a high-bitrate stream cannot grow the heap unbounded.
+        val loadControl = DefaultLoadControl.Builder()
+            .setTargetBufferBytes(LOAD_CONTROL_TARGET_BUFFER_BYTES)
+            .setBufferDurationsMs(15_000, 30_000, 2_500, 5_000)
+            .setPrioritizeTimeOverSizeThresholds(false)
+            .build()
+
         ExoPlayer.Builder(appContext)
             .setMediaSourceFactory(mediaSourceFactory)
             .setRenderersFactory(renderersFactory)
+            .setLoadControl(loadControl)
             .build()
     }
 
@@ -484,3 +494,6 @@ private fun parseSubtitleColor(value: String?, fallback: Int): Int {
         }
     }.getOrDefault(fallback)
 }
+
+/** Forward buffer cap in bytes (40 MB) for the low-RAM Fire TV Stick Lite. */
+private const val LOAD_CONTROL_TARGET_BUFFER_BYTES = 40 * 1024 * 1024

@@ -9,6 +9,7 @@ import coil3.disk.DiskCache
 import coil3.disk.directory
 import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import coil3.request.allowRgb565
 import okhttp3.OkHttpClient
 import okhttp3.Dns
 import java.net.InetAddress
@@ -93,17 +94,31 @@ class MainApplication : Application(), SingletonImageLoader.Factory {
 
     }
 
+    @Suppress("DEPRECATION")
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        // The system is short on memory, or the UI went to the background: decoded images are the
+        // easiest memory to give back (they are reloaded from the disk cache when needed).
+        if (level >= TRIM_MEMORY_RUNNING_LOW || level == TRIM_MEMORY_UI_HIDDEN) {
+            runCatching { SingletonImageLoader.get(this).memoryCache?.clear() }
+                .onFailure { Timber.w(it, "Failed to clear the image memory cache") }
+        }
+    }
+
     override fun newImageLoader(context: Context): ImageLoader {
         return ImageLoader.Builder(context)
+            // RGB_565 halves the memory of opaque images (posters, backdrops).
+            .allowRgb565(true)
             .memoryCache {
                 MemoryCache.Builder()
-                    .maxSizePercent(context, 0.25)
+                    // Fire TV Stick Lite (1 GB RAM): keep decoded posters to a small share of the heap.
+                    .maxSizePercent(context, 0.15)
                     .build()
             }
             .diskCache {
                 DiskCache.Builder()
                     .directory(context.cacheDir.resolve("image_cache").absolutePath.toPath())
-                    .maxSizeBytes(1024L * 1024L * 250L) // 250 MB
+                    .maxSizeBytes(1024L * 1024L * 80L) // 80 MB: the Fire TV Stick Lite has ~8 GB of storage
                     .build()
             }
             .components {
