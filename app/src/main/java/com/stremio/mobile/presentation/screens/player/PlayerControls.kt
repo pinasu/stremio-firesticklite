@@ -51,7 +51,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -86,7 +89,13 @@ import com.stremio.mobile.presentation.components.LocalGlassLegibility
 import com.stremio.mobile.presentation.components.StaticGlassCard
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import com.stremio.mobile.presentation.tv.LocalIsTvDevice
 import com.stremio.mobile.presentation.tv.tvFocusRing
+import com.stremio.mobile.presentation.tv.tvSliderKeys
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 data class PlayerControlsState(
@@ -124,7 +133,47 @@ class PlayerControlsActions(
      * buffering) so the player can move D-pad focus there when the controls appear.
      */
     val tvPrimaryFocusRequester: FocusRequester? = null,
+    /** Reports when the "More" overflow menu opens/closes (the player keeps controls up). */
+    val onMenuExpandedChange: (Boolean) -> Unit = {},
 )
+
+/**
+ * TV seek bar: every remote press only moves the displayed position; the actual seek happens
+ * once the key is released and no further press arrives for [TV_SEEK_DEBOUNCE_MS], so holding
+ * or tapping ←/→ does not trigger a rebuffer per step on the Fire TV Stick.
+ */
+private class TvSeekScrubber(
+    private val scope: CoroutineScope,
+    private val onSeek: (Float) -> Unit,
+) {
+    var progress by mutableStateOf<Float?>(null)
+        private set
+    private var job: Job? = null
+
+    fun scrub(value: Float) {
+        job?.cancel()
+        progress = value
+    }
+
+    fun finish() {
+        val target = progress ?: return
+        job?.cancel()
+        job = scope.launch {
+            delay(TV_SEEK_DEBOUNCE_MS)
+            onSeek(target)
+            progress = null
+        }
+    }
+}
+
+private const val TV_SEEK_DEBOUNCE_MS = 600L
+
+@Composable
+private fun rememberTvSeekScrubber(onSeek: (Float) -> Unit): TvSeekScrubber {
+    val scope = rememberCoroutineScope()
+    val currentOnSeek by rememberUpdatedState(onSeek)
+    return remember(scope) { TvSeekScrubber(scope) { currentOnSeek(it) } }
+}
 
 /** Attaches the TV primary focus requester to this control when [enabled]. */
 private fun Modifier.tvPrimaryFocus(requester: FocusRequester?, enabled: Boolean = true): Modifier =
@@ -297,7 +346,8 @@ fun ClassicPlayerControls(
                             )
                         }
 
-                        IconButton(
+                        // TV volume belongs to the TV/remote: no mute button there.
+                        if (!LocalIsTvDevice.current) IconButton(
                             onClick = actions.onToggleMute,
                             modifier = Modifier
                                 .tvFocusRing(RoundedCornerShape(12.dp))
@@ -569,6 +619,11 @@ private fun ModernTopPill(
     // overflow affordance. No clock/battery chip (the system status bar already owns that
     // when revealed) and no duplicate controls — every action lives in exactly one place.
     var moreExpanded by remember { mutableStateOf(false) }
+    val isTv = LocalIsTvDevice.current
+    LaunchedEffect(moreExpanded) { actions.onMenuExpandedChange(moreExpanded) }
+    DisposableEffect(Unit) {
+        onDispose { actions.onMenuExpandedChange(false) }
+    }
 
     PlayerGlassCard(
         backdrop = backdrop,
@@ -677,7 +732,7 @@ private fun ModernTopPill(
                             actions.onCycleAspect()
                         },
                     )
-                    DropdownMenuItem(
+                    if (!isTv) DropdownMenuItem(
                         modifier = Modifier.tvFocusRing(),
                         text = { Text(if (state.isMuted) "Unmute" else "Mute", color = Color.White) },
                         leadingIcon = {
@@ -718,22 +773,28 @@ private fun PlayerTimeline(
     actions: PlayerControlsActions,
     modifier: Modifier = Modifier,
 ) {
+    val duration = state.durationMs.coerceAtLeast(1L)
+    val progress = (state.positionMs.toFloat() / duration).coerceIn(0f, 1f)
+    val bufferedProgress = (state.bufferedPositionMs.toFloat() / duration).coerceIn(0f, 1f)
+    val isTv = LocalIsTvDevice.current
+    val tvScrubber = rememberTvSeekScrubber { actions.onSeekTo((it * duration).toLong()) }
+    val tvScrubProgress = if (isTv) tvScrubber.progress else null
+    val shownProgress = tvScrubProgress ?: progress
+    // TV: while scrubbing, the time label follows the pending position.
+    val shownPositionMs = if (tvScrubProgress != null) (tvScrubProgress * duration).toLong() else state.positionMs
+
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = formatTime(state.positionMs),
+            text = formatTime(shownPositionMs),
             color = Color.White.copy(alpha = 0.8f),
             fontSize = 12.sp,
             fontWeight = FontWeight.Medium,
             modifier = Modifier.width(44.dp),
             textAlign = TextAlign.Center,
         )
-
-        val duration = state.durationMs.coerceAtLeast(1L)
-        val progress = (state.positionMs.toFloat() / duration).coerceIn(0f, 1f)
-        val bufferedProgress = (state.bufferedPositionMs.toFloat() / duration).coerceIn(0f, 1f)
 
         Box(
             modifier = Modifier
@@ -743,8 +804,11 @@ private fun PlayerTimeline(
         ) {
             TimelineTrack(bufferedProgress = bufferedProgress, modifier = Modifier.fillMaxWidth())
             Slider(
-                value = progress,
-                onValueChange = { actions.onSeekTo((it * duration).toLong()) },
+                value = shownProgress,
+                onValueChange = {
+                    if (isTv) tvScrubber.scrub(it) else actions.onSeekTo((it * duration).toLong())
+                },
+                onValueChangeFinished = { if (isTv) tvScrubber.finish() },
                 colors = SliderDefaults.colors(
                     thumbColor = Color.White,
                     activeTrackColor = AccentPurple,
@@ -754,6 +818,12 @@ private fun PlayerTimeline(
                 ),
                 modifier = Modifier
                     .tvFocusRing(RoundedCornerShape(999.dp))
+                    .tvSliderKeys(
+                        value = shownProgress,
+                        stepFraction = 0.01f,
+                        onValueChange = tvScrubber::scrub,
+                        onValueChangeFinished = tvScrubber::finish,
+                    )
                     .fillMaxWidth(),
             )
         }
@@ -791,7 +861,10 @@ private fun ModernTimeline(
     val liveProgress = (state.positionMs.toFloat() / duration).coerceIn(0f, 1f)
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubProgress by remember { mutableFloatStateOf(liveProgress) }
-    val displayProgress = if (isScrubbing) scrubProgress else liveProgress
+    val isTv = LocalIsTvDevice.current
+    val tvScrubber = rememberTvSeekScrubber { actions.onSeekTo((it * duration).toLong()) }
+    val displayProgress = (if (isTv) tvScrubber.progress else null)
+        ?: if (isScrubbing) scrubProgress else liveProgress
     val displayPosition = (displayProgress * duration).toLong()
 
     val step = remember(duration) {
@@ -831,20 +904,28 @@ private fun ModernTimeline(
                 Slider(
                     value = displayProgress,
                     onValueChange = {
-                        isScrubbing = true
-                        scrubProgress = it
-                        actions.onSeekTo((it * duration).toLong())
+                        if (isTv) {
+                            tvScrubber.scrub(it)
+                        } else {
+                            isScrubbing = true
+                            scrubProgress = it
+                            actions.onSeekTo((it * duration).toLong())
 
-                        val currentStep = ((it * duration).toLong()) / step
-                        if (currentStep != lastTriggeredStep) {
-                            lastTriggeredStep = currentStep
-                            if (hapticsEnabled && hapticsIntensity != "Light") {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            val currentStep = ((it * duration).toLong()) / step
+                            if (currentStep != lastTriggeredStep) {
+                                lastTriggeredStep = currentStep
+                                if (hapticsEnabled && hapticsIntensity != "Light") {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
                             }
                         }
                     },
                     onValueChangeFinished = {
-                        isScrubbing = false
+                        if (isTv) {
+                            tvScrubber.finish()
+                        } else {
+                            isScrubbing = false
+                        }
                     },
                     colors = SliderDefaults.colors(
                         thumbColor = Color.Transparent,
@@ -855,6 +936,12 @@ private fun ModernTimeline(
                     ),
                     modifier = Modifier
                         .tvFocusRing(RoundedCornerShape(999.dp))
+                        .tvSliderKeys(
+                            value = displayProgress,
+                            stepFraction = 0.01f,
+                            onValueChange = tvScrubber::scrub,
+                            onValueChangeFinished = tvScrubber::finish,
+                        )
                         .fillMaxWidth(),
                 )
             }
