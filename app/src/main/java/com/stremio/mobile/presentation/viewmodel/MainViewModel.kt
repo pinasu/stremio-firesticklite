@@ -292,7 +292,12 @@ class MainViewModel(
         observeCoreAuth()
         observeStreamingServer()
         restoreCoreSession()
-        checkForUpdates(manual = true)
+        viewModelScope.launch {
+            runCatching { updateRepository.deleteStaleDownloads() }
+                .onFailure { error -> Timber.w(error, "Failed to delete stale update APKs") }
+        }
+        // Automatic check: respects the auto-update toggle and the 24 h interval.
+        checkForUpdates(manual = false)
 
         startServer() // Always start the streaming server on app startup
 
@@ -652,6 +657,7 @@ class MainViewModel(
     fun checkForUpdates(manual: Boolean) {
         viewModelScope.launch {
             if (!manual) {
+                if (!com.stremio.mobile.BuildConfig.UPDATER_ENABLED) return@launch
                 if (!isAutoUpdateEnabled.value) return@launch
                 val lastCheckMs = authRepository.getLastUpdateCheckMs()
                 if (System.currentTimeMillis() - lastCheckMs < UPDATE_CHECK_INTERVAL_MS) return@launch

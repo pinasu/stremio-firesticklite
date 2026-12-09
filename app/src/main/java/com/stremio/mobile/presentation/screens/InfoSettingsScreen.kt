@@ -93,48 +93,51 @@ fun InfoSettingsScreen(
             }
         }
 
-        SectionLabel("APP UPDATES")
+        // Builds without -PUPDATE_REPOSITORY have the updater disabled: hide the toggle and the check.
+        if (BuildConfig.UPDATER_ENABLED) {
+            SectionLabel("APP UPDATES")
 
-        ThemedCard(
-            modifier = Modifier.fillMaxWidth(),
-            cornerRadius = 20.dp,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ThemedCard(
+                modifier = Modifier.fillMaxWidth(),
+                cornerRadius = 20.dp,
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Automatic update checks",
-                            color = Color.White,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Text(
-                            text = "Checks GitHub Releases at launch, at most once per day.",
-                            color = MutedText,
-                            fontSize = 12.sp,
-                            lineHeight = 16.sp,
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Automatic update checks",
+                                color = Color.White,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = "Checks GitHub Releases at launch, at most once per day.",
+                                color = MutedText,
+                                fontSize = 12.sp,
+                                lineHeight = 16.sp,
+                            )
+                        }
+                        ThemedToggle(
+                            checked = isAutoUpdateEnabled,
+                            onCheckedChange = onSetAutoUpdateEnabled,
                         )
                     }
-                    ThemedToggle(
-                        checked = isAutoUpdateEnabled,
-                        onCheckedChange = onSetAutoUpdateEnabled,
+
+                    UpdateStatusContent(
+                        updateState = updateState,
+                        onCheckForUpdates = onCheckForUpdates,
+                        onInstallDownloadedUpdate = onInstallDownloadedUpdate,
                     )
                 }
-
-                UpdateStatusContent(
-                    updateState = updateState,
-                    onCheckForUpdates = onCheckForUpdates,
-                    onInstallDownloadedUpdate = onInstallDownloadedUpdate,
-                )
             }
         }
     }
