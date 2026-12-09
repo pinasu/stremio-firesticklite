@@ -12,6 +12,7 @@ import com.stremio.mobile.data.model.LiquidGlassTuning
 import com.stremio.mobile.data.model.StreamOption
 import com.stremio.mobile.core.theme.AppFont
 import com.stremio.mobile.presentation.state.AccountUiState
+import com.stremio.mobile.presentation.tv.TvDevice
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import org.json.JSONObject
@@ -21,6 +22,19 @@ class AuthRepository(
     private val context: Context
 ) {
     private val preferences = context.getSharedPreferences("stremio_account", Context.MODE_PRIVATE)
+    private val isTv: Boolean by lazy { TvDevice.isTv(context) }
+
+    /** TV first run: streaming-server defaults (connections, cache, seeding) already pushed once. */
+    fun isTvServerDefaultsApplied(): Boolean = preferences.getBoolean("tv_server_defaults_applied", false)
+    fun setTvServerDefaultsApplied() {
+        preferences.edit().putBoolean("tv_server_defaults_applied", true).apply()
+    }
+
+    /** TV first run: profile defaults (frame rate matching off) already pushed once. */
+    fun isTvProfileDefaultsApplied(): Boolean = preferences.getBoolean("tv_profile_defaults_applied", false)
+    fun setTvProfileDefaultsApplied() {
+        preferences.edit().putBoolean("tv_profile_defaults_applied", true).apply()
+    }
 
     fun getSelectedFont(): AppFont {
         val name = preferences.getString("selected_font", AppFont.PLUS_JAKARTA_SANS.name) ?: AppFont.PLUS_JAKARTA_SANS.name
@@ -125,7 +139,12 @@ class AuthRepository(
         preferences.edit().putLong("min_download_speed_bps", value).apply()
     }
 
-    fun getPreferredQuality(): String = preferences.getString("preferred_quality", "Any") ?: "Any"
+    fun getPreferredQuality(): String {
+        // TV (Fire TV Stick Lite): max 1080p output, so 1080p by default and never 4K.
+        val fallback = if (isTv) "1080p" else "Any"
+        val value = preferences.getString("preferred_quality", fallback) ?: fallback
+        return if (isTv && value == "2160p") "1080p" else value
+    }
     fun setPreferredQuality(value: String) {
         preferences.edit().putString("preferred_quality", value).apply()
     }
@@ -168,6 +187,8 @@ class AuthRepository(
     }
 
     fun getGlobalUiStyle(): String {
+        // TV: no backdrop blur on API 28 / 1 GB RAM, the Liquid Glass style is never used.
+        if (isTv) return "classic"
         val value = preferences.getString("global_ui_style", null)
             ?: preferences.getString("player_controls_style", null)
         return when (value) {
@@ -180,6 +201,7 @@ class AuthRepository(
     }
 
     fun getPlayerUiStyle(): String {
+        if (isTv) return "classic"
         return preferences.getString("player_ui_style", "global") ?: "global"
     }
 
@@ -194,6 +216,7 @@ class AuthRepository(
 
 
     fun getGlassEffectsMode(): String {
+        if (isTv) return "static"
         return when (preferences.getString("glass_effects_mode", "balanced")) {
             "full" -> "full"
             "static" -> "static"
@@ -214,7 +237,8 @@ class AuthRepository(
         preferences.edit().putFloat("global_glass_alpha", value).apply()
     }
 
-    fun getGlassHapticsEnabled(): Boolean = preferences.getBoolean("glass_haptics_enabled", true)
+    // TV: no vibrator.
+    fun getGlassHapticsEnabled(): Boolean = !isTv && preferences.getBoolean("glass_haptics_enabled", true)
     fun setGlassHapticsEnabled(enabled: Boolean) {
         preferences.edit().putBoolean("glass_haptics_enabled", enabled).apply()
     }
@@ -308,8 +332,15 @@ class AuthRepository(
             .apply()
     }
 
+    /**
+     * Logout: removes only the saved session. The same preferences file also holds every local
+     * setting (UI style, player options, update choices...), which must survive a logout.
+     */
     fun clearSavedSession() {
-        preferences.edit().clear().apply()
+        preferences.edit()
+            .remove("authKey")
+            .remove("email")
+            .apply()
     }
 
     suspend fun loginWithToken(authKey: String) {

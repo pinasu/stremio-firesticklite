@@ -24,6 +24,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import com.stremio.mobile.presentation.tv.LocalIsTvDevice
+import com.stremio.mobile.player.FrameRateMatching
 import com.stremio.mobile.presentation.tv.tvFocusTrap
 import com.stremio.mobile.presentation.tv.requestFocusRetrying
 import androidx.activity.compose.BackHandler
@@ -441,7 +442,8 @@ fun PlayerScreen(
     DisposableEffect(lifecycleOwner, player, profileSettings?.playInBackground) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
-                val playBg = profileSettings?.playInBackground ?: false
+                // TV: nothing can be heard with the screen off (HDMI), always pause.
+                val playBg = !isTv && (profileSettings?.playInBackground ?: false)
                 if (!playBg) {
                     player?.pause()
                 }
@@ -515,50 +517,39 @@ fun PlayerScreen(
             val supportedModes = display.supportedModes ?: return@LaunchedEffect
             val activeMode = display.mode ?: return@LaunchedEffect
 
-            var bestMode: android.view.Display.Mode? = null
-            var minFpsDiff = Float.MAX_VALUE
-            var bestResolutionMatch = false
-
-            for (mode in supportedModes) {
-                val modeFps = mode.refreshRate
-                val fpsDiff = kotlin.math.abs(modeFps - videoFps)
-                val normalizedDiff = if (fpsDiff < 0.1f) 0f else fpsDiff
-                
-                val widthMatches = mode.physicalWidth == videoWidth
-                val heightMatches = mode.physicalHeight == videoHeight
-                val resolutionMatches = widthMatches && heightMatches
-
-                if (strategy == com.stremio.core.types.profile.Profile.FrameRateMatchingStrategy.FRAME_RATE_AND_RESOLUTION) {
-                    if (resolutionMatches) {
-                        if (normalizedDiff < minFpsDiff) {
-                            minFpsDiff = normalizedDiff
-                            bestMode = mode
-                            bestResolutionMatch = true
-                        }
-                    } else if (!bestResolutionMatch) {
-                        if (normalizedDiff < minFpsDiff) {
-                            minFpsDiff = normalizedDiff
-                            bestMode = mode
-                        }
-                    }
-                } else if (strategy == com.stremio.core.types.profile.Profile.FrameRateMatchingStrategy.FRAME_RATE_ONLY) {
-                    val currentResolutionMatches = mode.physicalWidth == activeMode.physicalWidth && 
-                                                   mode.physicalHeight == activeMode.physicalHeight
-                    if (currentResolutionMatches) {
-                        if (normalizedDiff < minFpsDiff) {
-                            minFpsDiff = normalizedDiff
-                            bestMode = mode
-                        }
+            val toMode = { m: android.view.Display.Mode ->
+                FrameRateMatching.Mode(m.modeId, m.physicalWidth, m.physicalHeight, m.refreshRate)
+            }
+            // TV: never change resolution (a lower one would be upscaled by the TV), only the
+            // refresh rate, and only to an integer multiple of the video frame rate.
+            val matchResolution = !isTv &&
+                strategy == com.stremio.core.types.profile.Profile.FrameRateMatchingStrategy.FRAME_RATE_AND_RESOLUTION
+            val picked = FrameRateMatching.pickMode(
+                modes = supportedModes.map(toMode),
+                active = toMode(activeMode),
+                videoWidth = videoWidth,
+                videoHeight = videoHeight,
+                fps = videoFps,
+                matchResolution = matchResolution,
+            )
+            if (picked?.id != activeMode.modeId) {
+                currentActivity.window?.let { window ->
+                    window.attributes = window.attributes.apply {
+                        // No fitting mode: back to the system default instead of a wrong one.
+                        preferredDisplayModeId = picked?.id ?: 0
                     }
                 }
             }
+        }
+    }
 
-            bestMode?.let { matchedMode ->
-                if (matchedMode.modeId != activeMode.modeId) {
-                    currentActivity.window?.let { window ->
-                        window.attributes = window.attributes.apply {
-                            preferredDisplayModeId = matchedMode.modeId
-                        }
+    // Leaving the player always restores the system display mode.
+    DisposableEffect(activity) {
+        onDispose {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                activity?.window?.let { window ->
+                    if (window.attributes.preferredDisplayModeId != 0) {
+                        window.attributes = window.attributes.apply { preferredDisplayModeId = 0 }
                     }
                 }
             }

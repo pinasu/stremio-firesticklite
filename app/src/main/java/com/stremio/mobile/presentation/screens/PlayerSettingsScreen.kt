@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.stremio.mobile.core.theme.MutedText
 import com.stremio.mobile.player.LanguageCatalog
+import com.stremio.mobile.presentation.tv.LocalIsTvDevice
 
 @Composable
 fun PlayerSettingsScreen(
@@ -29,10 +30,14 @@ fun PlayerSettingsScreen(
         SettingsHeader(title = "Player Settings", onBack = onBack)
 
         if (settings != null) {
+            val isTv = LocalIsTvDevice.current
             val context = LocalContext.current
             val languages = remember(context) { LanguageCatalog.options(context) }
             val subtitleLanguages = remember(languages) {
                 listOf<Pair<String?, String>>(null to "None") + languages.map { (code, label) -> code to label }
+            }
+            val audioLanguages = remember(languages) {
+                listOf<Pair<String?, String>>(null to "Default / None") + languages.map { (code, label) -> code to label }
             }
             val subtitleSizes = LanguageCatalog.subtitleSizes.map { it to "$it%" }
 
@@ -44,12 +49,16 @@ fun PlayerSettingsScreen(
                 60000L to "1 minute"
             )
 
-            val frameRates = listOf(
+            val frameRates = listOfNotNull(
                 com.stremio.core.types.profile.Profile.FrameRateMatchingStrategy.DISABLED to "Disabled",
                 com.stremio.core.types.profile.Profile.FrameRateMatchingStrategy.FRAME_RATE_ONLY to "Frame Rate Only",
-                com.stremio.core.types.profile.Profile.FrameRateMatchingStrategy.FRAME_RATE_AND_RESOLUTION to "Frame Rate & Resolution"
+                // TV: the resolution is never changed (the player treats it as Frame Rate Only).
+                (com.stremio.core.types.profile.Profile.FrameRateMatchingStrategy.FRAME_RATE_AND_RESOLUTION to "Frame Rate & Resolution")
+                    .takeIf { !isTv }
             )
 
+            // Values stay 7-digit (opaque) for compatibility with other Stremio clients; the
+            // current value is matched through its 8-digit #AARRGGBB form (see matchColor).
             val colors = listOf(
                 "#FFFFFF" to "White",
                 "#FFFF00" to "Yellow",
@@ -59,6 +68,7 @@ fun PlayerSettingsScreen(
                 "#FF0000" to "Red",
                 "#000000" to "Black"
             )
+            val backgroundColors = listOf("#00000000" to "None") + colors
 
             val nextVideoDurations = listOf(
                 0L to "Disabled",
@@ -67,6 +77,9 @@ fun PlayerSettingsScreen(
                 15000L to "15 seconds",
                 30000L to "30 seconds"
             )
+            val durationLabel: (Long) -> String = { ms ->
+                if (ms <= 0L) "Disabled" else "${ms / 1000} seconds"
+            }
 
             val playerUiStyles = listOf(
                 "global" to "Follow Global Theme",
@@ -76,13 +89,16 @@ fun PlayerSettingsScreen(
 
             // No "Internal Player" choice: the Fire TV build ships ExoPlayer only (no MPV).
 
-            SettingsDropdownRow(
-                title = "Player UI Style",
-                selectedValue = playerUiStyle,
-                options = playerUiStyles,
-                onSelect = onSetPlayerUiStyle,
-                description = "Choose the theme style specifically for the video player"
-            )
+            // TV: always the classic player style.
+            if (!isTv) {
+                SettingsDropdownRow(
+                    title = "Player UI Style",
+                    selectedValue = playerUiStyle,
+                    options = playerUiStyles,
+                    onSelect = onSetPlayerUiStyle,
+                    description = "Choose the theme style specifically for the video player"
+                )
+            }
 
             Text(
                 text = "SUBTITLES",
@@ -115,21 +131,21 @@ fun PlayerSettingsScreen(
 
             SettingsDropdownRow(
                 title = "Subtitle Text Color",
-                selectedValue = settings.subtitlesTextColor,
+                selectedValue = matchColor(settings.subtitlesTextColor, colors),
                 options = colors,
                 onSelect = { onUpdateSettings(settings.copy(subtitlesTextColor = it)) }
             )
 
             SettingsDropdownRow(
                 title = "Subtitle Background Color",
-                selectedValue = settings.subtitlesBackgroundColor,
-                options = colors,
+                selectedValue = matchColor(settings.subtitlesBackgroundColor, backgroundColors),
+                options = backgroundColors,
                 onSelect = { onUpdateSettings(settings.copy(subtitlesBackgroundColor = it)) }
             )
 
             SettingsDropdownRow(
                 title = "Subtitle Outline Color",
-                selectedValue = settings.subtitlesOutlineColor,
+                selectedValue = matchColor(settings.subtitlesOutlineColor, colors),
                 options = colors,
                 onSelect = { onUpdateSettings(settings.copy(subtitlesOutlineColor = it)) }
             )
@@ -146,8 +162,8 @@ fun PlayerSettingsScreen(
 
             SettingsDropdownRow(
                 title = "Default Audio Language",
-                selectedValue = settings.audioLanguage ?: "eng",
-                options = languages,
+                selectedValue = settings.audioLanguage,
+                options = audioLanguages,
                 onSelect = { onUpdateSettings(settings.copy(audioLanguage = it)) }
             )
 
@@ -173,26 +189,30 @@ fun PlayerSettingsScreen(
                 modifier = Modifier.padding(start = 4.dp, top = 8.dp)
             )
 
-            SettingsToggleRow(
-                title = "Play in Background",
-                checked = settings.playInBackground,
-                onCheckedChange = { onUpdateSettings(settings.copy(playInBackground = it)) },
-                description = "Continue playing audio when app is minimized"
-            )
+            // TV: the player always pauses in background and always uses hardware decoding.
+            if (!isTv) {
+                SettingsToggleRow(
+                    title = "Play in Background",
+                    checked = settings.playInBackground,
+                    onCheckedChange = { onUpdateSettings(settings.copy(playInBackground = it)) },
+                    description = "Continue playing audio when app is minimized"
+                )
 
-            SettingsToggleRow(
-                title = "Hardware Decoding",
-                checked = settings.hardwareDecoding,
-                onCheckedChange = { onUpdateSettings(settings.copy(hardwareDecoding = it)) },
-                description = "Use hardware acceleration for video decoding (ExoPlayer)"
-            )
+                SettingsToggleRow(
+                    title = "Hardware Decoding",
+                    checked = settings.hardwareDecoding,
+                    onCheckedChange = { onUpdateSettings(settings.copy(hardwareDecoding = it)) },
+                    description = "Use hardware acceleration for video decoding (ExoPlayer)"
+                )
+            }
 
             SettingsDropdownRow(
                 title = "Frame Rate Matching",
                 selectedValue = settings.frameRateMatchingStrategy,
                 options = frameRates,
                 onSelect = { onUpdateSettings(settings.copy(frameRateMatchingStrategy = it)) },
-                description = "Matches refresh rate of TV with video frame rate (for TV setups)"
+                description = "Matches refresh rate of TV with video frame rate (for TV setups)",
+                fallbackLabel = { if (isTv) "Frame Rate Only" else it.name ?: "Disabled" }
             )
 
             SettingsDropdownRow(
@@ -200,7 +220,8 @@ fun PlayerSettingsScreen(
                 selectedValue = settings.seekTimeDuration,
                 options = seekDurations,
                 onSelect = { onUpdateSettings(settings.copy(seekTimeDuration = it)) },
-                description = "Time to seek forward/backward on skip buttons"
+                description = "Time to seek forward/backward on skip buttons",
+                fallbackLabel = durationLabel
             )
 
             SettingsToggleRow(
@@ -214,9 +235,21 @@ fun PlayerSettingsScreen(
                 selectedValue = settings.nextVideoNotificationDuration,
                 options = nextVideoDurations,
                 onSelect = { onUpdateSettings(settings.copy(nextVideoNotificationDuration = it)) },
-                description = "Overlay duration prompting you to play next episode"
+                description = "Overlay duration prompting you to play next episode",
+                fallbackLabel = durationLabel
             )
 
         }
     }
+}
+
+/** "#RRGGBB" -> "#FFRRGGBB" (opaque), uppercase: the 8-digit #AARRGGBB form the player uses. */
+private fun normalizeColor(value: String?): String? = value?.trim()?.uppercase()?.let {
+    if (it.length == 7 && it.startsWith("#")) "#FF" + it.substring(1) else it
+}
+
+/** The option equal to [current] once both are normalized, so e.g. "#FFFFFFFF" selects White. */
+private fun matchColor(current: String, options: List<Pair<String, String>>): String {
+    val normalized = normalizeColor(current)
+    return options.firstOrNull { normalizeColor(it.first) == normalized }?.first ?: current
 }
