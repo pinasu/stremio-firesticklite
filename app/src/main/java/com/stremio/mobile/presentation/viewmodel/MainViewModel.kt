@@ -127,6 +127,10 @@ class MainViewModel(
 
     private var lastServerActivityMs: Long = System.currentTimeMillis()
     private val IDLE_TIMEOUT_MS = 5 * 60 * 1000L // 5 minutes
+    // Background idle stop of the streaming server (frees ~100+ MB on the Fire TV Stick Lite).
+    private var appInBackground = false
+    private var backgroundedAtMs = 0L
+    private var serverStoppedWhileIdle = false
     private val UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000L
 
     // Null when telemetry is compiled out (TELEMETRY_ENABLED=false): no PostHog event, identify or
@@ -411,8 +415,26 @@ class MainViewModel(
         }
     }
 
+    /**
+     * Stops the streaming server when the app has been in the background for [IDLE_TIMEOUT_MS]
+     * with no player open and no stream being loaded. Every stream path calls
+     * [startServerInternal] first, and [onAppForegrounded] restarts it, so it comes back on demand.
+     */
     private suspend fun stopServerIfIdle() {
-        // No-op: Server should run continuously as long as the app is running
+        if (!appInBackground) return
+        if (playerOpen.value) return
+        if (playJob?.isActive == true || streamsJob?.isActive == true || nextVideoJob?.isActive == true) return
+        if (serverController.state.value !is StreamingServerState.Ready) return
+        val idleSinceMs = maxOf(lastServerActivityMs, backgroundedAtMs)
+        if (System.currentTimeMillis() - idleSinceMs < IDLE_TIMEOUT_MS) return
+        Timber.i("Stopping the idle streaming server (app in background, no playback)")
+        serverStoppedWhileIdle = true
+        serverController.stop()
+        // Came back to the foreground while stopping: onAppForegrounded may have raced the stop.
+        if (!appInBackground) {
+            serverStoppedWhileIdle = false
+            startServer()
+        }
     }
 
     fun fetchStreamingServerSettingsDirectly() {
@@ -1505,9 +1527,6 @@ class MainViewModel(
         noSeedsReason.value = null
 
         lastServerActivityMs = 0L
-        viewModelScope.launch {
-            stopServerIfIdle()
-        }
     }
 
     /** Polls live torrent health for a torrent stream and surfaces a fallback when it's dead/too slow. */
@@ -1699,13 +1718,17 @@ class MainViewModel(
     }
 
     fun onAppForegrounded() {
-        // No-op for now, symmetry/future use
+        appInBackground = false
+        if (serverStoppedWhileIdle) {
+            serverStoppedWhileIdle = false
+            startServer()
+        }
     }
 
     fun onAppBackgrounded() {
-        viewModelScope.launch {
-            stopServerIfIdle()
-        }
+        // The idle check loop started in init stops the server after IDLE_TIMEOUT_MS.
+        appInBackground = true
+        backgroundedAtMs = System.currentTimeMillis()
     }
 
     fun checkServerWorking() {

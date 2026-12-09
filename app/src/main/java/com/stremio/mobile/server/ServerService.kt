@@ -33,7 +33,9 @@ class ServerService : Service() {
         } else {
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         }
-        return START_STICKY
+        // NOT_STICKY: if the system kills the process the native server dies with it, so a sticky
+        // restart would only bring back an empty service. The app starts it again when needed.
+        return START_NOT_STICKY
     }
 
     override fun onDestroy() {
